@@ -1,6 +1,6 @@
 # Firma
 
-Agent-first, legally binding electronic signature platform — **live docs & showcase at [firma-open.com](https://firma-open.com)**.
+Agent-first, legally binding electronic signature platform — **live docs & interactive signing demo at [firma-open.com](https://firma-open.com)** ([try the sandbox →](https://firma-open.com/demo)).
 
 No admin dashboard clutter — your AI agents create, send, track, void, and retrieve signed documents directly over **Streamable HTTP MCP** (`/mcp`) or **REST** (`/api/v1/*`), while human signers get a fast, trustworthy signing experience (`/s/<token>`) and zero-upload SHA-256 verification (`/verify`).
 
@@ -40,6 +40,7 @@ Set these in **Vercel Project → Settings → Environment Variables**:
 | `FIRMA_FROM_EMAIL` | Optional | `Firma <sign@firma.example.com>` |
 | `FIRMA_WEBHOOK_URL` | Optional | `https://your-agent-webhook.example.com/firma` |
 | `FIRMA_WEBHOOK_SECRET` | Optional | HMAC-SHA256 signing secret (`X-Firma-Signature`) |
+| `FIRMA_DEMO_MODE` | Optional | `true` to enable the stateless interactive `/demo` signing sandbox |
 
 ---
 

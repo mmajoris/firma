@@ -1,11 +1,18 @@
 import Link from "next/link";
-import { ArrowRight, Bot, FileSignature, Lock, ShieldCheck } from "lucide-react";
+import { ArrowRight, Bot, ExternalLink, FileSignature, Lock, PenLine, ShieldCheck } from "lucide-react";
 import { CopyCodeBlock } from "@/components/CopyCodeBlock";
 import { InkSignatureMark } from "@/components/InkSignatureMark";
+import { getConfig } from "@/lib/config";
 
 export const dynamic = "force-dynamic";
 
-function getDisplayBaseUrl(): { baseUrl: string; displayHost: string } {
+const GITHUB_REPO_URL = "https://github.com/mmajoris/firma";
+
+function getDisplayBaseUrl(demoMode: boolean): {
+  baseUrl: string;
+  snippetBaseUrl: string;
+  displayHost: string;
+} {
   const configured = (process.env.FIRMA_BASE_URL || "").trim().replace(/\/+$/, "");
   const baseUrl = configured && !configured.includes("localhost") ? configured : "https://firma-open.com";
   let displayHost = "firma-open.com";
@@ -14,7 +21,8 @@ function getDisplayBaseUrl(): { baseUrl: string; displayHost: string } {
   } catch {
     // keep fallback
   }
-  return { baseUrl, displayHost };
+  const snippetBaseUrl = demoMode ? "https://your-firma-domain.com" : baseUrl;
+  return { baseUrl, snippetBaseUrl, displayHost };
 }
 
 const DOC_SECTIONS = [
@@ -26,12 +34,13 @@ const DOC_SECTIONS = [
 ];
 
 export default function HomePage() {
-  const { baseUrl, displayHost } = getDisplayBaseUrl();
+  const { demoMode } = getConfig();
+  const { snippetBaseUrl, displayHost } = getDisplayBaseUrl(demoMode);
 
   const MCP_JSON_SNIPPET = `{
   "mcpServers": {
     "firma": {
-      "url": "${baseUrl}/mcp",
+      "url": "${snippetBaseUrl}/mcp",
       "headers": {
         "Authorization": "Bearer YOUR_FIRMA_API_KEY"
       }
@@ -39,10 +48,10 @@ export default function HomePage() {
   }
 }`;
 
-  const CLAUDE_CLI_SNIPPET = `claude mcp add --transport http firma ${baseUrl}/mcp \\
+  const CLAUDE_CLI_SNIPPET = `claude mcp add --transport http firma ${snippetBaseUrl}/mcp \\
   --header "Authorization: Bearer YOUR_FIRMA_API_KEY"`;
 
-  const CURL_CREATE_SNIPPET = `curl -sS -X POST ${baseUrl}/api/v1/documents \\
+  const CURL_CREATE_SNIPPET = `curl -sS -X POST ${snippetBaseUrl}/api/v1/documents \\
   -H "Authorization: Bearer YOUR_FIRMA_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
@@ -63,7 +72,7 @@ export default function HomePage() {
     "title": "Mutual Non-Disclosure Agreement",
     "original_pdf_sha256": "...",
     "signed_pdf_sha256": "...",
-    "verify_url": "${baseUrl}/verify?id=doc_..."
+    "verify_url": "${snippetBaseUrl}/verify?id=doc_..."
   }
 }`;
 
@@ -86,7 +95,7 @@ export default function HomePage() {
     {
       name: "get_signing_links",
       args: "document_id",
-      desc: `Returns each signer's current status and unique ${baseUrl}/s/<token> URL.`,
+      desc: `Returns each signer's current status and unique ${snippetBaseUrl}/s/<token> URL.`,
     },
     {
       name: "send_reminder",
@@ -120,11 +129,28 @@ export default function HomePage() {
             <span className="text-base font-semibold tracking-tight text-slate-900">Firma</span>
           </div>
           <div className="flex items-center gap-2 sm:gap-3">
+            {demoMode && (
+              <Link
+                href="/demo"
+                className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:text-slate-900"
+              >
+                Live Demo
+              </Link>
+            )}
             <a
               href="#docs"
               className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:text-slate-900"
             >
               Docs
+            </a>
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:text-slate-900"
+            >
+              GitHub
+              <ExternalLink className="h-3 w-3" />
             </a>
             <Link
               href="/verify"
@@ -143,7 +169,9 @@ export default function HomePage() {
           <div className="md:col-span-8">
             <div className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700">
               <Bot className="h-3.5 w-3.5 text-slate-900" />
-              Agent-First Electronic Signatures · {displayHost}
+              {demoMode
+                ? `Open-Source Agent-First E-Signatures · ${displayHost}`
+                : `Agent-First Electronic Signatures · ${displayHost}`}
             </div>
 
             <h1 className="mt-5 text-4xl font-bold tracking-tight text-slate-900 sm:text-5xl">
@@ -156,19 +184,50 @@ export default function HomePage() {
             </p>
 
             <div className="mt-8 flex flex-wrap items-center gap-3">
-              <Link
-                href="/verify"
-                className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-slate-800"
-              >
-                Verify a Signed PDF
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-              <a
-                href="#mcp"
-                className="rounded-xl border border-slate-200 bg-white px-4 py-3 font-mono text-xs text-slate-600 transition hover:border-slate-300 hover:text-slate-900"
-              >
-                MCP Endpoint: <span className="font-semibold text-slate-900">/mcp</span>
-              </a>
+              {demoMode ? (
+                <>
+                  <Link
+                    href="/demo"
+                    className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-slate-800"
+                  >
+                    <PenLine className="h-4 w-4" />
+                    Try Live Signing Demo
+                    <ArrowRight className="h-4 w-4" />
+                  </Link>
+                  <Link
+                    href="/verify"
+                    className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs font-semibold text-slate-700 transition hover:border-slate-300 hover:text-slate-900"
+                  >
+                    <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                    Verify a Signed PDF
+                  </Link>
+                  <a
+                    href={GITHUB_REPO_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:text-slate-900"
+                  >
+                    Self-Host on GitHub
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                </>
+              ) : (
+                <>
+                  <Link
+                    href="/verify"
+                    className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-slate-800"
+                  >
+                    Verify a Signed PDF
+                    <ArrowRight className="h-4 w-4" />
+                  </Link>
+                  <a
+                    href="#mcp"
+                    className="rounded-xl border border-slate-200 bg-white px-4 py-3 font-mono text-xs text-slate-600 transition hover:border-slate-300 hover:text-slate-900"
+                  >
+                    MCP Endpoint: <span className="font-semibold text-slate-900">/mcp</span>
+                  </a>
+                </>
+              )}
             </div>
           </div>
 
@@ -293,9 +352,11 @@ export default function HomePage() {
                 <p className="mt-2 text-sm leading-relaxed text-slate-600">
                   Firma exposes a stateless{" "}
                   <strong className="font-medium text-slate-900">Streamable HTTP MCP</strong> server
-                  at <code className="rounded bg-white px-1.5 py-0.5 font-mono text-xs">{baseUrl}/mcp</code>{" "}
+                  at <code className="rounded bg-white px-1.5 py-0.5 font-mono text-xs">{snippetBaseUrl}/mcp</code>{" "}
                   authenticated with a Bearer token (<code className="font-mono text-xs">FIRMA_API_KEY</code>).
-                  Add it to Antigravity, Claude Code, Cursor, or Windsurf:
+                  {demoMode
+                    ? " Deploy Firma to your own Vercel account, then add your endpoint to Antigravity, Claude Code, Cursor, or Windsurf:"
+                    : " Add it to Antigravity, Claude Code, Cursor, or Windsurf:"}
                 </p>
 
                 <div className="mt-4 space-y-3">
@@ -470,12 +531,27 @@ export default function HomePage() {
           <span>Firma · {displayHost}</span>
           <div className="flex items-center gap-4">
             <span>SHA-256 Sealed Electronic Signatures</span>
+            {demoMode && (
+              <Link href="/demo" className="transition hover:text-slate-800">
+                Live Demo
+              </Link>
+            )}
             <Link href="/verify" className="transition hover:text-slate-800">
               Verify
             </Link>
-            <Link href="/admin" className="text-slate-400 transition hover:text-slate-800">
-              Admin
-            </Link>
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="transition hover:text-slate-800"
+            >
+              GitHub
+            </a>
+            {!demoMode && (
+              <Link href="/admin" className="text-slate-400 transition hover:text-slate-800">
+                Admin
+              </Link>
+            )}
           </div>
         </div>
       </footer>

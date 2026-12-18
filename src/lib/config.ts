@@ -41,6 +41,7 @@ export function getConfig() {
     webhookUrl: process.env.FIRMA_WEBHOOK_URL || "",
     webhookSecret: process.env.FIRMA_WEBHOOK_SECRET || "",
     isVercel: Boolean(process.env.VERCEL),
+    demoMode: process.env.FIRMA_DEMO_MODE === "true",
     localDataDir: process.env.FIRMA_LOCAL_DATA_DIR || ".firma-data",
   };
 }

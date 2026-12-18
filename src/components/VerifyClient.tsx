@@ -9,13 +9,16 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Upload,
 } from "lucide-react";
+import { DEMO_RECEIPT_STORAGE_KEY } from "@/lib/demo";
 
 interface VerificationResult {
   verified: boolean;
   matched_by: "document_id" | "signed_pdf_sha256" | "original_pdf_sha256" | null;
   hash_matches_signed_pdf: boolean | null;
+  demo?: boolean;
   audit_chain?: {
     valid: boolean;
     count: number;
@@ -56,7 +59,46 @@ async function computeFileSha256(file: File): Promise<string> {
     .join("");
 }
 
-export function VerifyClient({ initialId }: { initialId?: string }) {
+function lookupDemoReceipt(params: { id?: string; sha256?: string }): VerificationResult | null {
+  try {
+    const raw = window.sessionStorage.getItem(DEMO_RECEIPT_STORAGE_KEY);
+    if (!raw) return null;
+    const receipts = JSON.parse(raw) as VerificationResult[];
+    const needleId = params.id?.trim();
+    const needleSha = params.sha256?.trim().toLowerCase();
+
+    for (const r of receipts) {
+      if (!r.document) continue;
+      if (needleSha) {
+        if (r.document.signed_pdf_sha256?.toLowerCase() === needleSha) {
+          return { ...r, matched_by: "signed_pdf_sha256", hash_matches_signed_pdf: true, demo: true };
+        }
+        if (r.document.original_pdf_sha256.toLowerCase() === needleSha) {
+          return {
+            ...r,
+            matched_by: "original_pdf_sha256",
+            hash_matches_signed_pdf: false,
+            demo: true,
+          };
+        }
+      }
+      if (needleId && r.document.id === needleId) {
+        return { ...r, matched_by: "document_id", hash_matches_signed_pdf: null, demo: true };
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+export function VerifyClient({
+  initialId,
+  demoMode = false,
+}: {
+  initialId?: string;
+  demoMode?: boolean;
+}) {
   const [query, setQuery] = useState(initialId || "");
   const [loading, setLoading] = useState(false);
   const [computedHash, setComputedHash] = useState<string | null>(null);
@@ -64,27 +106,44 @@ export function VerifyClient({ initialId }: { initialId?: string }) {
   const [result, setResult] = useState<VerificationResult | null>(null);
   const [searched, setSearched] = useState(false);
 
-  const runVerify = useCallback(async (params: { id?: string; sha256?: string }) => {
-    setLoading(true);
-    setSearched(true);
-    try {
-      const qs = params.sha256
-        ? `sha256=${encodeURIComponent(params.sha256)}`
-        : `id=${encodeURIComponent(params.id || "")}`;
-      const res = await fetch(`/api/verify?${qs}`, { cache: "no-store" });
-      const data = (await res.json()) as VerificationResult;
-      setResult(data);
-    } catch {
-      setResult({
-        verified: false,
-        matched_by: null,
-        hash_matches_signed_pdf: null,
-        document: null,
-      });
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const runVerify = useCallback(
+    async (params: { id?: string; sha256?: string }) => {
+      setLoading(true);
+      setSearched(true);
+      try {
+        const qs = params.sha256
+          ? `sha256=${encodeURIComponent(params.sha256)}`
+          : `id=${encodeURIComponent(params.id || "")}`;
+        const res = await fetch(`/api/verify?${qs}`, { cache: "no-store" });
+        const data = (await res.json()) as VerificationResult;
+        if (!data.document && demoMode) {
+          const demoMatch = lookupDemoReceipt(params);
+          if (demoMatch) {
+            setResult(demoMatch);
+            return;
+          }
+        }
+        setResult(data);
+      } catch {
+        if (demoMode) {
+          const demoMatch = lookupDemoReceipt(params);
+          if (demoMatch) {
+            setResult(demoMatch);
+            return;
+          }
+        }
+        setResult({
+          verified: false,
+          matched_by: null,
+          hash_matches_signed_pdf: null,
+          document: null,
+        });
+      } finally {
+        setLoading(false);
+      }
+    },
+    [demoMode]
+  );
 
   useEffect(() => {
     if (initialId) {
@@ -201,6 +260,22 @@ export function VerifyClient({ initialId }: { initialId?: string }) {
           </button>
         </form>
 
+        {demoMode && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600">
+            <span className="inline-flex items-center gap-2">
+              <Sparkles className="h-3.5 w-3.5 text-amber-600" />
+              Want a sealed PDF to test? Sign one in 10 seconds in the interactive sandbox, then
+              drop the downloaded file here.
+            </span>
+            <Link
+              href="/demo"
+              className="font-semibold text-slate-900 underline underline-offset-2 hover:text-slate-700"
+            >
+              Open Live Signing Demo →
+            </Link>
+          </div>
+        )}
+
         {/* Verification Output */}
         {searched && !loading && result && (
           <div className="mt-8">
@@ -227,6 +302,7 @@ export function VerifyClient({ initialId }: { initialId?: string }) {
                       {result.audit_chain?.valid
                         ? `VERIFIED (${result.audit_chain.count} cryptographically chained events)`
                         : "FAILED"}
+                      {result.demo ? " · Interactive Demo Session" : ""}
                     </p>
                   </div>
                 </div>

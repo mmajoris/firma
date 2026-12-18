@@ -416,6 +416,52 @@ async function main() {
   );
   assert.equal(mcpCookieAttempt.status, 401, "/mcp must require Bearer token, not cookie");
 
+  console.log("12. Testing stateless /api/demo endpoints (disabled by default, working when enabled)...");
+  const demoPdfRoute = await import("../src/app/api/demo/pdf/route");
+  const demoSignRoute = await import("../src/app/api/demo/sign/route");
+
+  delete process.env.FIRMA_DEMO_MODE;
+  const disabledDemoRes = await demoPdfRoute.GET();
+  assert.equal(disabledDemoRes.status, 404, "Demo PDF should return 404 when FIRMA_DEMO_MODE is unset");
+
+  process.env.FIRMA_DEMO_MODE = "true";
+  const demoPdfRes = await demoPdfRoute.GET();
+  assert.equal(demoPdfRes.status, 200);
+  assert.equal(demoPdfRes.headers.get("content-type"), "application/pdf");
+
+  const demoSignRes = await demoSignRoute.POST(
+    new Request("https://firma-open.com/api/demo/sign", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        esign_consent: true,
+        signed_name: "Jane Doe",
+        signed_title: "CTO, Example Corp",
+        signature_type: "draw",
+        signature_png_base64: SAMPLE_PNG_BASE64,
+      }),
+    })
+  );
+  assert.equal(demoSignRes.status, 200);
+  const demoSignJson = (await demoSignRes.json()) as {
+    pdf_base64: string;
+    verification_record: {
+      verified: boolean;
+      audit_chain: { valid: boolean; count: number };
+      document: { signed_pdf_sha256: string };
+    };
+  };
+  assert.equal(demoSignJson.verification_record.verified, true);
+  assert.equal(demoSignJson.verification_record.audit_chain.valid, true);
+  const demoSignedBytes = Buffer.from(demoSignJson.pdf_base64, "base64");
+  assert.equal(
+    crypto.createHash("sha256").update(demoSignedBytes).digest("hex"),
+    demoSignJson.verification_record.document.signed_pdf_sha256
+  );
+  const demoSignedPdf = await PDFDocument.load(demoSignedBytes);
+  assert.ok(demoSignedPdf.getPageCount() >= 3, "Demo signed PDF should have >= 3 pages");
+  delete process.env.FIRMA_DEMO_MODE;
+
   // Cleanup test dir
   await fs.rm(path.resolve(process.cwd(), TEST_DATA_DIR), { recursive: true, force: true });
   console.log("\nALL E2E TESTS PASSED!");
