@@ -1,0 +1,19 @@
+import { getConfig } from "@/lib/config";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function GET() {
+  const cfg = getConfig();
+  return Response.json({
+    ok: true,
+    service: "firma",
+    version: "1.0.0",
+    base_url: cfg.baseUrl,
+    database: cfg.databaseUrl ? "postgres" : "local",
+    storage: cfg.blobToken ? "vercel-blob" : "local",
+    email_configured: Boolean(cfg.resendApiKey),
+    webhook_configured: Boolean(cfg.webhookUrl),
+    auth_configured: Boolean(cfg.apiKey),
+  });
+}
