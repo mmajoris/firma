@@ -5,9 +5,7 @@ export const DEMO_DOCUMENT_TITLE = "Mutual Non-Disclosure Agreement";
 export const DEMO_SENDER_NAME = "Acme Labs Inc.";
 export const DEMO_SENDER_EMAIL = "legal@example.com";
 
-export const DEMO_NDA_MARKDOWN = `# Mutual Non-Disclosure Agreement
-
-**Effective Date:** Today (Interactive Sandbox Specimen — Non-Binding Demo)
+export const DEMO_NDA_MARKDOWN = `**Effective Date:** Today (Interactive Sandbox Specimen — Non-Binding Demo)
 
 This Mutual Non-Disclosure Agreement ("Agreement") is entered into between **Acme Labs Inc.** ("Disclosing Party") and the undersigned recipient ("Receiving Party") solely to demonstrate Firma's agent-first electronic signature, PDF flattening, and cryptographic audit certificate pipeline.
 

@@ -40,6 +40,8 @@ export function PdfViewer({
   const [error, setError] = useState<string | null>(null);
   const pdfDocRef = useRef<unknown>(null);
   const canvasRefs = useRef<Record<number, HTMLCanvasElement | null>>({});
+  const onPagesLoadedRef = useRef(onPagesLoaded);
+  onPagesLoadedRef.current = onPagesLoaded;
 
   // Load PDF document via pdfjs-dist
   useEffect(() => {
@@ -68,7 +70,7 @@ export function PdfViewer({
         }
         if (cancelled) return;
         setPages(pageList);
-        onPagesLoaded?.(pdf.numPages);
+        onPagesLoadedRef.current?.(pdf.numPages);
         setLoading(false);
       } catch (err) {
         if (cancelled) return;
@@ -81,7 +83,7 @@ export function PdfViewer({
     return () => {
       cancelled = true;
     };
-  }, [pdfUrl, onPagesLoaded]);
+  }, [pdfUrl]);
 
   // Render pages onto canvases whenever pages or zoom change
   useEffect(() => {

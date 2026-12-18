@@ -1,8 +1,31 @@
 # Firma
 
-Agent-first, legally binding electronic signature platform — **live docs & interactive signing demo at [firma-open.com](https://firma-open.com)** ([try the sandbox →](https://firma-open.com/demo)).
+**Open-source, self-hosted DocuSign alternative built for AI agents** — native **Streamable HTTP MCP** (`/mcp`) + **REST** (`/api/v1/*`), ESIGN Act & UETA compliant, with tamper-evident PDF flattening and zero-upload SHA-256 verification.
 
-No admin dashboard clutter — your AI agents create, send, track, void, and retrieve signed documents directly over **Streamable HTTP MCP** (`/mcp`) or **REST** (`/api/v1/*`), while human signers get a fast, trustworthy signing experience (`/s/<token>`) and zero-upload SHA-256 verification (`/verify`).
+[![Live Demo](https://img.shields.io/badge/Live_Demo-firma--open.com-0f172a?style=flat-square)](https://firma-open.com/demo)
+[![License: MIT](https://img.shields.io/badge/License-MIT-10b981?style=flat-square)](./LICENSE)
+[![MCP Streamable HTTP](https://img.shields.io/badge/MCP-Streamable_HTTP-2563eb?style=flat-square)](#connecting-your-ai-agents-mcp)
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fmmajoris%2Ffirma&env=FIRMA_API_KEY,FIRMA_BASE_URL&envDescription=Generate%20FIRMA_API_KEY%20with%20openssl%20rand%20-hex%2032%20and%20set%20FIRMA_BASE_URL%20to%20your%20deployment%20URL.)
+
+👉 **[Try the 10-second live signing demo at firma-open.com/demo](https://firma-open.com/demo)** — draw or type a signature, download the real flattened 3-page PDF + Certificate of Completion, and verify its SHA-256 hash on [/verify](https://firma-open.com/verify). Zero signup, zero server storage.
+
+![Firma Landing Page](./docs/screenshots/landing.png)
+
+---
+
+## Why Firma?
+
+Most e-signature tools are built around clunky web dashboards and per-envelope SaaS pricing. Firma flips the model:
+
+- **AI agents handle orchestration** — draft agreements in Markdown/HTML or upload existing PDFs over **MCP** or **REST**, collect unique signing links, send reminders, void drafts, and download sealed PDFs without leaving your coding/agent harness.
+- **Humans get a fast, zero-account signing experience** — clean rendered PDF, explicit ESIGN consent, drawn or typed ink signature, and instant sealed PDF download.
+- **Cryptographic proof of integrity** — signatures are flattened into the PDF content stream (`pdf-lib`), sealed with a hash-chained **Certificate of Completion**, and verifiable locally in any browser via Web Crypto SHA-256 (your PDF never leaves your device).
+
+| Interactive Signing Experience | Zero-Upload SHA-256 Verification |
+|---|---|
+| ![Firma Signing Demo](./docs/screenshots/demo-signing.png) | ![Firma Verification](./docs/screenshots/verify.png) |
+
+---
 
 ## Legal & Cryptographic Guarantees
 
@@ -14,18 +37,16 @@ No admin dashboard clutter — your AI agents create, send, track, void, and ret
 
 ---
 
-## Deploying to Vercel (`firma.example.com`)
+## Self-Hosting on Vercel (2 Minutes)
 
-### 1. DNS Record
-In your DNS provider for `example.com`, either of these works on Vercel:
-- **A record**: `firma` → `76.76.21.21`
-- **CNAME record**: `firma` → `cname.vercel-dns.com` (Vercel's recommended default for subdomains so routing adapts automatically if edge IPs change)
-
-Then add `firma.example.com` in **Vercel Project → Settings → Domains**.
+### 1. Deploy & Domain
+Click **Deploy with Vercel** above (or clone and run `vercel --prod`), then add your domain (e.g. `firma.example.com`) in **Vercel Project → Settings → Domains**:
+- **Subdomain CNAME**: `firma` → `cname.vercel-dns.com`
+- **Apex A record**: `@` → `76.76.21.21`
 
 ### 2. Storage (Vercel Marketplace / Storage Tab)
 Attach two Vercel-native stores to the project (Vercel automatically injects their env vars):
-1. **PostgreSQL** (e.g., **Prisma Postgres** from Vercel Marketplace → injects `POSTGRES_URL` / `DATABASE_URL`; tables are auto-created on first request, or run `src/lib/db/schema.sql`).
+1. **PostgreSQL** (e.g., Neon / Prisma Postgres → injects `POSTGRES_URL` / `DATABASE_URL`; tables are auto-created on first request, or run `src/lib/db/schema.sql`).
 2. **Vercel Blob** (Storage → Blob → injects `BLOB_READ_WRITE_TOKEN`).
 
 ### 3. Environment Variables
@@ -46,19 +67,13 @@ Set these in **Vercel Project → Settings → Environment Variables**:
 
 ## Connecting Your AI Agents (MCP)
 
-Firma exposes a stateless **Streamable HTTP MCP server** at:
-
-```
-https://firma.example.com/mcp
-```
-
-### Example MCP Client Config (Claude Code / Cursor / Antigravity / Windsurf)
+Firma exposes a stateless **Streamable HTTP MCP server** at `https://your-firma-domain.com/mcp` (see [docs/AGENT_INTEGRATION.md](./docs/AGENT_INTEGRATION.md) for Claude Code, Cursor, Antigravity, Windsurf, and `mcp-remote` guides).
 
 ```json
 {
   "mcpServers": {
     "firma": {
-      "url": "https://firma.example.com/mcp",
+      "url": "https://your-firma-domain.com/mcp",
       "headers": {
         "Authorization": "Bearer YOUR_FIRMA_API_KEY"
       }
@@ -85,7 +100,7 @@ https://firma.example.com/mcp
 ## REST API Quick Example
 
 ```bash
-curl -X POST https://firma.example.com/api/v1/documents \
+curl -X POST https://your-firma-domain.com/api/v1/documents \
   -H "Authorization: Bearer $FIRMA_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -105,5 +120,13 @@ curl -X POST https://firma.example.com/api/v1/documents \
 ```bash
 pnpm install
 pnpm dev         # Uses .firma-data/ locally if DATABASE_URL & BLOB_READ_WRITE_TOKEN are unset
-pnpm test:e2e    # Runs end-to-end MCP, signing, PDF flattening, and SHA-256 verification suite
+pnpm test:e2e    # Runs end-to-end MCP, signing, PDF flattening, demo, and SHA-256 verification suite
 ```
+
+## Contributing
+
+Contributions are welcome! Check out [CONTRIBUTING.md](./CONTRIBUTING.md) and open issues labeled `good first issue`.
+
+## License
+
+[MIT](./LICENSE)
