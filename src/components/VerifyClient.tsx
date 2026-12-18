@@ -12,7 +12,7 @@ import {
   Sparkles,
   Upload,
 } from "lucide-react";
-import { DEMO_RECEIPT_STORAGE_KEY } from "@/lib/demo";
+import { DEMO_RECEIPT_STORAGE_KEY } from "@/lib/types";
 
 interface VerificationResult {
   verified: boolean;

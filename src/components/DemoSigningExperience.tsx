@@ -16,7 +16,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { DEMO_RECEIPT_STORAGE_KEY } from "@/lib/demo";
+import { DEMO_RECEIPT_STORAGE_KEY } from "@/lib/types";
 import { PdfViewer } from "./PdfViewer";
 import { SignaturePad, type SignatureOutput } from "./SignaturePad";
 

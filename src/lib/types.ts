@@ -129,5 +129,7 @@ export interface FirmaSettingsRecord {
 
 export const ESIGN_CONSENT_VERSION = "ESIGN-UETA-2026-v1";
 
+export const DEMO_RECEIPT_STORAGE_KEY = "firma_demo_receipts_v1";
+
 export const ESIGN_DISCLOSURE_TEXT =
   "By checking this box and applying your electronic signature, you affirmatively consent under the U.S. Electronic Signatures in Global and National Commerce Act (ESIGN Act, 15 U.S.C. § 7001 et seq.) and the Uniform Electronic Transactions Act (UETA) to receive, review, and execute this document electronically. You acknowledge that your electronic signature has the same legal force and binding effect as a handwritten ink signature. You have the right to decline electronic signing and request a paper copy from the sender, and you will be able to download and retain a complete tamper-evident PDF copy of the executed document and Certificate of Completion.";

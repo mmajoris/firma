@@ -32,7 +32,7 @@ Each party agrees to protect the other's Confidential Information using at least
 Both parties acknowledge that this demonstration agreement is executed electronically pursuant to the U.S. ESIGN Act (15 U.S.C. § 7001) and UETA. Upon signing, Firma permanently flattens the signer's signature into the Execution Page and appends a hash-chained **Certificate of Completion** verifiable locally in any browser via SHA-256.
 `;
 
-export const DEMO_RECEIPT_STORAGE_KEY = "firma_demo_receipts_v1";
+export { DEMO_RECEIPT_STORAGE_KEY } from "./types";
 
 let cachedDemoPdf: {
   pdfBytes: Uint8Array;
