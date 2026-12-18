@@ -125,7 +125,7 @@ pnpm test:e2e    # Runs end-to-end MCP, signing, PDF flattening, demo, and SHA-2
 
 ## Contributing
 
-Contributions are welcome! Check out [CONTRIBUTING.md](./CONTRIBUTING.md) and open issues labeled `good first issue`.
+Contributions are welcome! Check out [CONTRIBUTING.md](./CONTRIBUTING.md) to get started locally.
 
 ## License
 
