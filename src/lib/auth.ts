@@ -1,5 +1,5 @@
 import { getConfig } from "./config";
-import { hmacSha256Hex, timingSafeEqualStr } from "./crypto";
+import { extractClientInfo, hmacSha256Hex, sha256Hex, timingSafeEqualStr } from "./crypto";
 
 export const ADMIN_SESSION_COOKIE = "firma_admin_session";
 
@@ -7,6 +7,48 @@ export interface AuthResult {
   ok: boolean;
   error?: string;
   status?: number;
+  mode?: "production" | "sandbox";
+  sandboxScope?: string;
+}
+
+function extractPresentedApiKey(request: Request): string {
+  const authHeader = request.headers.get("authorization") || "";
+  const xApiKey = request.headers.get("x-api-key") || "";
+  if (authHeader.toLowerCase().startsWith("bearer ")) {
+    return authHeader.slice(7).trim();
+  }
+  if (xApiKey) {
+    return xApiKey.trim();
+  }
+  return "";
+}
+
+/**
+ * Checks whether the request carries the published public sandbox API key
+ * (only active when FIRMA_DEMO_MODE=true). Accepts either the exact key
+ * (e.g. `firma_demo_sandbox`) or a caller-scoped suffix (`firma_demo_sandbox_<tag>`).
+ */
+export function matchSandboxApiKey(request: Request): AuthResult | null {
+  const { demoMode, sandboxApiKey } = getConfig();
+  if (!demoMode || !sandboxApiKey) return null;
+
+  const presented = extractPresentedApiKey(request);
+  if (!presented) return null;
+
+  const isExact = timingSafeEqualStr(presented, sandboxApiKey);
+  const prefix = `${sandboxApiKey}_`;
+  const isTagged =
+    presented.startsWith(prefix) && /^[a-zA-Z0-9_-]{1,48}$/.test(presented.slice(prefix.length));
+
+  if (!isExact && !isTagged) return null;
+
+  const { ip } = extractClientInfo(request);
+  const scopeInput = isTagged ? presented : `${sandboxApiKey}:${ip}`;
+  return {
+    ok: true,
+    mode: "sandbox",
+    sandboxScope: sha256Hex(scopeInput).slice(0, 24),
+  };
 }
 
 export function computeAdminSessionToken(apiKey: string): string {
@@ -83,4 +125,30 @@ export function verifyApiKey(
     status: 401,
     error: "Unauthorized: valid Bearer token in Authorization header is required.",
   };
+}
+
+/**
+ * Authenticates MCP requests:
+ * - When FIRMA_DEMO_MODE=true and the published sandbox key is presented, returns mode="sandbox".
+ * - Otherwise requires the deployment's FIRMA_API_KEY (Bearer-only, never cookies).
+ */
+export function verifyMcpAuth(request: Request): AuthResult {
+  const sandbox = matchSandboxApiKey(request);
+  if (sandbox) return sandbox;
+
+  const prod = verifyApiKey(request, { allowSessionCookie: false });
+  if (prod.ok) {
+    return { ...prod, mode: "production" };
+  }
+
+  const { demoMode, sandboxApiKey } = getConfig();
+  if (demoMode && sandboxApiKey && prod.status === 401) {
+    return {
+      ok: false,
+      status: 401,
+      error: `Unauthorized: valid Bearer token required. To try the public sandbox, pass Authorization: Bearer ${sandboxApiKey}`,
+    };
+  }
+
+  return prod;
 }

@@ -1,5 +1,11 @@
+import { getConfig } from "@/lib/config";
 import { extractClientInfo } from "@/lib/crypto";
 import { getDb } from "@/lib/db";
+import {
+  isSandboxToken,
+  resolveSandboxToken,
+  SandboxExpiredError,
+} from "@/lib/sandbox";
 import { readBlob } from "@/lib/storage";
 
 export const runtime = "nodejs";
@@ -10,6 +16,50 @@ export async function GET(
   context: { params: Promise<{ token: string }> }
 ) {
   const { token } = await context.params;
+  const url = new URL(request.url);
+  const wantDownload = url.searchParams.get("download") === "1";
+  const wantOriginal = url.searchParams.get("type") === "original";
+
+  if (isSandboxToken(token)) {
+    if (!getConfig().demoMode) {
+      return Response.json({ error: "Signing link not found." }, { status: 404 });
+    }
+    try {
+      const resolved = await resolveSandboxToken(token);
+      if (!resolved) {
+        return Response.json({ error: "Sandbox signing link not found." }, { status: 404 });
+      }
+      const { entry } = resolved;
+      const useSigned = !wantOriginal && Boolean(entry.signedPdfBytes);
+      const bytes = useSigned ? entry.signedPdfBytes! : entry.originalPdfBytes;
+      const slug =
+        entry.document.title
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "")
+          .slice(0, 60) || entry.document.id;
+
+      return new Response(new Uint8Array(bytes), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/pdf",
+          "Content-Disposition": wantDownload
+            ? `attachment; filename="${slug}-${useSigned ? "signed" : "original"}.pdf"`
+            : `inline; filename="${slug}.pdf"`,
+          "Cache-Control": "no-store",
+        },
+      });
+    } catch (err) {
+      if (err instanceof SandboxExpiredError) {
+        return Response.json({ error: err.message }, { status: 410 });
+      }
+      return Response.json(
+        { error: err instanceof Error ? err.message : "Could not load sandbox PDF." },
+        { status: 400 }
+      );
+    }
+  }
+
   const db = getDb();
   const found = await db.getSignerByToken(token);
   if (!found) {
@@ -17,10 +67,6 @@ export async function GET(
   }
 
   const { document, signer } = found;
-  const url = new URL(request.url);
-  const wantDownload = url.searchParams.get("download") === "1";
-  const wantOriginal = url.searchParams.get("type") === "original";
-
   const useSigned = !wantOriginal && Boolean(document.signed_pdf_key);
   const key = useSigned ? document.signed_pdf_key! : document.original_pdf_key;
   const bytes = await readBlob(key);

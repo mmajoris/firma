@@ -29,8 +29,16 @@ interface SignaturePadProps {
 export function SignaturePad({ defaultName, onChange }: SignaturePadProps) {
   const [mode, setMode] = useState<"type" | "draw">("type");
   const [typedText, setTypedText] = useState(defaultName);
+  const [isSyncedToName, setIsSyncedToName] = useState(true);
   const [fontId, setFontId] = useState<(typeof FONT_OPTIONS)[number]["id"]>("dancing");
   const [inkHex, setInkHex] = useState<string>(INK_COLORS[0].hex);
+
+  // Keep typed signature synced to Full Name until the signer manually edits it
+  useEffect(() => {
+    if (isSyncedToName) {
+      setTypedText(defaultName);
+    }
+  }, [defaultName, isSyncedToName]);
 
   // Drawing canvas state
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -209,6 +217,11 @@ export function SignaturePad({ defaultName, onChange }: SignaturePadProps) {
   };
 
   const selectedFont = FONT_OPTIONS.find((f) => f.id === fontId) || FONT_OPTIONS[0];
+  const nameMismatch =
+    mode === "type" &&
+    Boolean(defaultName.trim()) &&
+    Boolean(typedText.trim()) &&
+    typedText.trim().toLowerCase() !== defaultName.trim().toLowerCase();
 
   return (
     <div className="space-y-3">
@@ -263,10 +276,34 @@ export function SignaturePad({ defaultName, onChange }: SignaturePadProps) {
           <input
             type="text"
             value={typedText}
-            onChange={(e) => setTypedText(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+              setTypedText(next);
+              setIsSyncedToName(
+                next.trim() === "" || next.trim().toLowerCase() === defaultName.trim().toLowerCase()
+              );
+            }}
             placeholder="Type your full signature"
             className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10"
           />
+
+          {nameMismatch && (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+              <span>
+                Typed signature doesn&apos;t match Full Name ({defaultName.trim()}).
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setTypedText(defaultName);
+                  setIsSyncedToName(true);
+                }}
+                className="shrink-0 font-semibold underline underline-offset-2 hover:text-amber-950"
+              >
+                Sync to name
+              </button>
+            </div>
+          )}
 
           {/* Live Signature Preview */}
           <div className="relative flex h-28 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-white px-4">

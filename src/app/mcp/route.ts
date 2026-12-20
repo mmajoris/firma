@@ -1,5 +1,6 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { verifyApiKey } from "@/lib/auth";
+import { verifyMcpAuth } from "@/lib/auth";
+import { getConfig } from "@/lib/config";
 import { extractClientInfo, requestOrigin } from "@/lib/crypto";
 import { createFirmaMcpServer } from "@/lib/mcp/server";
 
@@ -25,7 +26,7 @@ function withCors(res: Response): Response {
 }
 
 async function handleMcpRequest(request: Request): Promise<Response> {
-  const auth = verifyApiKey(request, { allowSessionCookie: false });
+  const auth = verifyMcpAuth(request);
   if (!auth.ok) {
     return withCors(
       Response.json(
@@ -42,7 +43,10 @@ async function handleMcpRequest(request: Request): Promise<Response> {
   const { ip, userAgent } = extractClientInfo(request);
   const origin = requestOrigin(request);
 
-  const server = createFirmaMcpServer({ ip, userAgent, origin });
+  const server = createFirmaMcpServer(
+    { ip, userAgent, origin },
+    auth.mode === "sandbox" ? { sandboxScope: auth.sandboxScope } : undefined
+  );
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined, // Stateless mode for Vercel serverless
     enableJsonResponse: true,
@@ -76,6 +80,7 @@ export async function GET(request: Request) {
       )
     );
   }
+  const cfg = getConfig();
   return withCors(
     Response.json({
       name: "firma",
@@ -83,6 +88,17 @@ export async function GET(request: Request) {
       protocol: "MCP Streamable HTTP (stateless)",
       endpoint: "/mcp",
       auth: "Authorization: Bearer <FIRMA_API_KEY>",
+      ...(cfg.demoMode && cfg.sandboxApiKey
+        ? {
+            sandbox: {
+              enabled: true,
+              api_key: cfg.sandboxApiKey,
+              header: `Authorization: Bearer ${cfg.sandboxApiKey}`,
+              ttl_minutes: 60,
+              note: "Public ephemeral sandbox — documents auto-expire after 1 hour, emails are disabled, and nothing is permanently stored.",
+            },
+          }
+        : {}),
     })
   );
 }

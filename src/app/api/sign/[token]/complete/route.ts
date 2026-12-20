@@ -1,4 +1,10 @@
+import { getConfig } from "@/lib/config";
 import { extractClientInfo, requestOrigin } from "@/lib/crypto";
+import {
+  isSandboxToken,
+  SandboxExpiredError,
+  submitSandboxSignature,
+} from "@/lib/sandbox";
 import { submitSignature } from "@/lib/service";
 import { ZodError } from "zod";
 
@@ -13,6 +19,19 @@ export async function POST(
   try {
     const body = await request.json();
     const { ip, userAgent } = extractClientInfo(request);
+
+    if (isSandboxToken(token)) {
+      if (!getConfig().demoMode) {
+        return Response.json({ error: "Signing link not found." }, { status: 404 });
+      }
+      const result = await submitSandboxSignature(token, body, {
+        ip,
+        userAgent,
+        origin: requestOrigin(request),
+      });
+      return Response.json(result);
+    }
+
     const result = await submitSignature(token, body, {
       ip,
       userAgent,
@@ -20,6 +39,9 @@ export async function POST(
     });
     return Response.json(result);
   } catch (err) {
+    if (err instanceof SandboxExpiredError) {
+      return Response.json({ error: err.message }, { status: 410 });
+    }
     if (err instanceof ZodError) {
       return Response.json(
         { error: err.errors[0]?.message || "Invalid signature submission", details: err.flatten() },

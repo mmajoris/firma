@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, Bot, ExternalLink, FileSignature, Lock, PenLine, ShieldCheck } from "lucide-react";
+import { ArrowRight, Bot, ExternalLink, FileSignature, Lock, PenLine, ShieldCheck, Sparkles } from "lucide-react";
 import { CopyCodeBlock } from "@/components/CopyCodeBlock";
 import { InkSignatureMark } from "@/components/InkSignatureMark";
 import { getConfig } from "@/lib/config";
@@ -34,8 +34,22 @@ const DOC_SECTIONS = [
 ];
 
 export default function HomePage() {
-  const { demoMode } = getConfig();
-  const { snippetBaseUrl, displayHost } = getDisplayBaseUrl(demoMode);
+  const { demoMode, sandboxApiKey } = getConfig();
+  const { baseUrl, snippetBaseUrl, displayHost } = getDisplayBaseUrl(demoMode);
+
+  const SANDBOX_MCP_JSON_SNIPPET = `{
+  "mcpServers": {
+    "firma-sandbox": {
+      "url": "${baseUrl}/mcp",
+      "headers": {
+        "Authorization": "Bearer ${sandboxApiKey || "firma_demo_sandbox"}"
+      }
+    }
+  }
+}`;
+
+  const SANDBOX_CLAUDE_CLI_SNIPPET = `claude mcp add --transport http firma-sandbox ${baseUrl}/mcp \\
+  --header "Authorization: Bearer ${sandboxApiKey || "firma_demo_sandbox"}"`;
 
   const MCP_JSON_SNIPPET = `{
   "mcpServers": {
@@ -194,6 +208,13 @@ export default function HomePage() {
                     Try Live Signing Demo
                     <ArrowRight className="h-4 w-4" />
                   </Link>
+                  <a
+                    href="#mcp"
+                    className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs font-semibold text-slate-800 transition hover:border-slate-300 hover:text-slate-900"
+                  >
+                    <Bot className="h-4 w-4 text-slate-900" />
+                    Try Public MCP Sandbox
+                  </a>
                   <Link
                     href="/verify"
                     className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs font-semibold text-slate-700 transition hover:border-slate-300 hover:text-slate-900"
@@ -349,26 +370,98 @@ export default function HomePage() {
                 <h2 className="text-xl font-semibold tracking-tight text-slate-900">
                   Connect via MCP
                 </h2>
-                <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                  Firma exposes a stateless{" "}
-                  <strong className="font-medium text-slate-900">Streamable HTTP MCP</strong> server
-                  at <code className="rounded bg-white px-1.5 py-0.5 font-mono text-xs">{snippetBaseUrl}/mcp</code>{" "}
-                  authenticated with a Bearer token (<code className="font-mono text-xs">FIRMA_API_KEY</code>).
-                  {demoMode
-                    ? " Deploy Firma to your own Vercel account, then add your endpoint to Antigravity, Claude Code, Cursor, or Windsurf:"
-                    : " Add it to Antigravity, Claude Code, Cursor, or Windsurf:"}
-                </p>
 
-                <div className="mt-4 space-y-3">
-                  <CopyCodeBlock label="mcp_config.json" code={MCP_JSON_SNIPPET} />
-                  <CopyCodeBlock label="Claude Code CLI" code={CLAUDE_CLI_SNIPPET} />
-                </div>
+                {demoMode ? (
+                  <>
+                    <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50/70 p-5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-950">
+                          <Sparkles className="h-3.5 w-3.5 text-amber-600" />
+                          Public MCP Sandbox — Try in 60 Seconds (No Deploy Needed)
+                        </div>
+                        <span className="rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] font-medium text-amber-900 ring-1 ring-amber-200">
+                          1h TTL · No emails sent
+                        </span>
+                      </div>
+                      <p className="mt-2 text-xs leading-relaxed text-amber-950/90">
+                        Connect Claude Code, Cursor, Antigravity, or Windsurf directly to{" "}
+                        <code className="rounded bg-white px-1.5 py-0.5 font-mono text-[11px]">
+                          {baseUrl}/mcp
+                        </code>{" "}
+                        using the published demo key{" "}
+                        <code className="rounded bg-white px-1.5 py-0.5 font-mono text-[11px]">
+                          {sandboxApiKey || "firma_demo_sandbox"}
+                        </code>
+                        . Sandbox documents auto-expire after 1 hour, emails &amp; webhooks are
+                        disabled, and signing links work immediately in your browser.
+                      </p>
 
-                <p className="mt-3 text-xs leading-relaxed text-slate-500">
-                  Once connected, you can instruct your agent in plain English — e.g.{" "}
-                  <em>&ldquo;Put this NDA on Firma for Jane Doe (jane@example.com) to sign&rdquo;</em>{" "}
-                  or <em>&ldquo;Check if Jane signed on Firma and download the sealed PDF.&rdquo;</em>
-                </p>
+                      <div className="mt-3.5 space-y-3">
+                        <CopyCodeBlock
+                          label="mcp_config.json (Public Sandbox)"
+                          code={SANDBOX_MCP_JSON_SNIPPET}
+                        />
+                        <CopyCodeBlock
+                          label="Claude Code CLI (Public Sandbox)"
+                          code={SANDBOX_CLAUDE_CLI_SNIPPET}
+                        />
+                      </div>
+
+                      <p className="mt-3 text-[11px] leading-relaxed text-amber-900/80">
+                        Tip: append any suffix (e.g.{" "}
+                        <code className="font-mono">
+                          {sandboxApiKey || "firma_demo_sandbox"}_yourname
+                        </code>
+                        ) to isolate your <code className="font-mono">list_documents</code> view.
+                        Once connected, tell your agent:{" "}
+                        <em>
+                          &ldquo;Create an NDA on firma-sandbox for Jane Doe (jane@example.com) and
+                          give me the signing link.&rdquo;
+                        </em>
+                      </p>
+                    </div>
+
+                    <p className="mt-6 text-sm leading-relaxed text-slate-600">
+                      Ready for real agreements? Deploy Firma to your own Vercel account with
+                      Postgres + Blob, then point your MCP client at your private instance with{" "}
+                      <code className="font-mono text-xs">FIRMA_API_KEY</code>:
+                    </p>
+                    <div className="mt-3 space-y-3">
+                      <CopyCodeBlock label="mcp_config.json (Self-Hosted)" code={MCP_JSON_SNIPPET} />
+                      <CopyCodeBlock label="Claude Code CLI (Self-Hosted)" code={CLAUDE_CLI_SNIPPET} />
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="mt-2 text-sm leading-relaxed text-slate-600">
+                      Firma exposes a stateless{" "}
+                      <strong className="font-medium text-slate-900">Streamable HTTP MCP</strong>{" "}
+                      server at{" "}
+                      <code className="rounded bg-white px-1.5 py-0.5 font-mono text-xs">
+                        {snippetBaseUrl}/mcp
+                      </code>{" "}
+                      authenticated with a Bearer token (
+                      <code className="font-mono text-xs">FIRMA_API_KEY</code>). Add it to
+                      Antigravity, Claude Code, Cursor, or Windsurf:
+                    </p>
+
+                    <div className="mt-4 space-y-3">
+                      <CopyCodeBlock label="mcp_config.json" code={MCP_JSON_SNIPPET} />
+                      <CopyCodeBlock label="Claude Code CLI" code={CLAUDE_CLI_SNIPPET} />
+                    </div>
+
+                    <p className="mt-3 text-xs leading-relaxed text-slate-500">
+                      Once connected, you can instruct your agent in plain English — e.g.{" "}
+                      <em>
+                        &ldquo;Put this NDA on Firma for Jane Doe (jane@example.com) to sign&rdquo;
+                      </em>{" "}
+                      or{" "}
+                      <em>
+                        &ldquo;Check if Jane signed on Firma and download the sealed PDF.&rdquo;
+                      </em>
+                    </p>
+                  </>
+                )}
               </div>
 
               {/* 3. MCP Tools */}

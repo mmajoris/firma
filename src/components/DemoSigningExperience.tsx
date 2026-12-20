@@ -16,51 +16,19 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { DEMO_RECEIPT_STORAGE_KEY } from "@/lib/types";
+import {
+  saveLocalDemoReceipt,
+  type DemoVerificationRecord,
+} from "@/lib/demo-receipts";
 import { PdfViewer } from "./PdfViewer";
 import { SignaturePad, type SignatureOutput } from "./SignaturePad";
-
-interface DemoVerificationRecord {
-  verified: boolean;
-  matched_by: "signed_pdf_sha256";
-  hash_matches_signed_pdf: boolean;
-  demo: true;
-  audit_chain: {
-    valid: boolean;
-    count: number;
-  };
-  document: {
-    id: string;
-    title: string;
-    status: string;
-    sender_name: string;
-    page_count: number;
-    original_pdf_sha256: string;
-    signed_pdf_sha256: string;
-    created_at: string;
-    completed_at: string;
-    signers: Array<{
-      name: string;
-      role: string | null;
-      status: string;
-      signed_at: string | null;
-      esign_consent_version: string | null;
-      esign_consent_accepted_at: string | null;
-    }>;
-    audit_events: Array<{
-      id: string;
-      event_type: string;
-      actor_name: string | null;
-      created_at: string;
-      event_hash: string;
-    }>;
-  };
-}
 
 interface CompletedDemoState {
   filename: string;
   blobUrl: string;
-  record: DemoVerificationRecord;
+  record: DemoVerificationRecord & {
+    document: NonNullable<DemoVerificationRecord["document"]>;
+  };
 }
 
 function base64ToBlob(base64: string, mimeType: string): Blob {
@@ -70,20 +38,6 @@ function base64ToBlob(base64: string, mimeType: string): Blob {
     bytes[i] = binary.charCodeAt(i);
   }
   return new Blob([bytes], { type: mimeType });
-}
-
-function saveDemoReceipt(record: DemoVerificationRecord) {
-  try {
-    const raw = window.sessionStorage.getItem(DEMO_RECEIPT_STORAGE_KEY);
-    const existing = raw ? (JSON.parse(raw) as DemoVerificationRecord[]) : [];
-    const next = [record, ...existing.filter((r) => r.document.id !== record.document.id)].slice(
-      0,
-      10
-    );
-    window.sessionStorage.setItem(DEMO_RECEIPT_STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // ignore storage quota / privacy mode errors
-  }
 }
 
 export function DemoSigningExperience({
@@ -100,8 +54,8 @@ export function DemoSigningExperience({
   const [zoom, setZoom] = useState(1.05);
   const [renderedPages, setRenderedPages] = useState(1);
 
-  const [signedName, setSignedName] = useState("Jane Doe");
-  const [signedTitle, setSignedTitle] = useState("VP of Engineering, Example Corp");
+  const [signedName, setSignedName] = useState("");
+  const [signedTitle, setSignedTitle] = useState("");
   const [signature, setSignature] = useState<SignatureOutput | null>(null);
   const [esignConsent, setEsignConsent] = useState(false);
 
@@ -158,10 +112,12 @@ export function DemoSigningExperience({
         error?: string;
         filename?: string;
         pdf_base64?: string;
-        verification_record?: DemoVerificationRecord;
+        verification_record?: DemoVerificationRecord & {
+          document: NonNullable<DemoVerificationRecord["document"]>;
+        };
       };
 
-      if (!res.ok || !data.pdf_base64 || !data.verification_record) {
+      if (!res.ok || !data.pdf_base64 || !data.verification_record || !data.verification_record.document) {
         setSubmitError(data.error || "Could not finalize the demo PDF. Please try again.");
         setSubmitting(false);
         return;
@@ -169,7 +125,7 @@ export function DemoSigningExperience({
 
       const blob = base64ToBlob(data.pdf_base64, "application/pdf");
       const blobUrl = URL.createObjectURL(blob);
-      saveDemoReceipt(data.verification_record);
+      saveLocalDemoReceipt(data.verification_record);
 
       setCompleted({
         filename: data.filename || "firma-demo-mutual-nda-signed.pdf",

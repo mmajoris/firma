@@ -9,6 +9,8 @@
 
 👉 **[Try the 10-second live signing demo at firma-open.com/demo](https://firma-open.com/demo)** — draw or type a signature, download the real flattened 3-page PDF + Certificate of Completion, and verify its SHA-256 hash on [/verify](https://firma-open.com/verify). Zero signup, zero server storage.
 
+🤖 **Try the public MCP sandbox (no deploy needed):** Point Claude Code, Cursor, or Antigravity at `https://firma-open.com/mcp` with `Authorization: Bearer firma_demo_sandbox` — create a document via `create_document`, get a real clickable signing link back in seconds, and sign it in your browser (auto-expires in 1 hour, no emails sent).
+
 ![Firma Landing Page](./docs/screenshots/landing.png)
 
 ---
@@ -61,12 +63,24 @@ Set these in **Vercel Project → Settings → Environment Variables**:
 | `FIRMA_FROM_EMAIL` | Optional | `Firma <sign@firma.example.com>` |
 | `FIRMA_WEBHOOK_URL` | Optional | `https://your-agent-webhook.example.com/firma` |
 | `FIRMA_WEBHOOK_SECRET` | Optional | HMAC-SHA256 signing secret (`X-Firma-Signature`) |
-| `FIRMA_DEMO_MODE` | Optional | `true` to enable the stateless interactive `/demo` signing sandbox |
+| `FIRMA_DEMO_MODE` | Optional | `true` to enable the `/demo` signing sandbox and the 1-hour public MCP sandbox (`Bearer firma_demo_sandbox`) |
+| `FIRMA_SANDBOX_API_KEY` | Optional | Custom public sandbox key when `FIRMA_DEMO_MODE=true` (defaults to `firma_demo_sandbox`) |
 
 ---
 
 ## Connecting Your AI Agents (MCP)
 
+### Try the Public Sandbox MCP (No Deploy Required)
+Test the full agent → signing link → sealed PDF loop in under a minute against the hosted sandbox (`1-hour` auto-expiry, emails & webhooks disabled):
+
+```bash
+claude mcp add --transport http firma-sandbox https://firma-open.com/mcp \
+  --header "Authorization: Bearer firma_demo_sandbox"
+```
+
+*(Append any suffix like `firma_demo_sandbox_yourname` to isolate your `list_documents` view.)*
+
+### Self-Hosted Production MCP
 Firma exposes a stateless **Streamable HTTP MCP server** at `https://your-firma-domain.com/mcp` (see [docs/AGENT_INTEGRATION.md](./docs/AGENT_INTEGRATION.md) for Claude Code, Cursor, Antigravity, Windsurf, and `mcp-remote` guides).
 
 ```json

@@ -39,12 +39,14 @@ export async function typesetDocumentToPdf(params: {
   const markdown =
     params.format === "html" ? stripHtmlToMarkdown(params.content) : params.content;
 
+  const preparedDate = params.preparedDateIso ? new Date(params.preparedDateIso) : new Date();
   const pdfDoc = await PDFDocument.create();
   pdfDoc.setTitle(sanitizeWinAnsi(params.title));
   pdfDoc.setAuthor(sanitizeWinAnsi(params.senderName));
   pdfDoc.setCreator("Firma E-Signature");
   pdfDoc.setProducer("Firma PDF Engine");
-  pdfDoc.setCreationDate(new Date());
+  pdfDoc.setCreationDate(preparedDate);
+  pdfDoc.setModificationDate(preparedDate);
 
   const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);

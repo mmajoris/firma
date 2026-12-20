@@ -13,15 +13,21 @@ import {
   Lock,
   Loader2,
   ShieldCheck,
+  Sparkles,
   XCircle,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import {
+  saveLocalDemoReceipt,
+  type DemoVerificationRecord,
+} from "@/lib/demo-receipts";
 import type { FieldRecord } from "@/lib/types";
 import { PdfViewer } from "./PdfViewer";
 import { SignaturePad, type SignatureOutput } from "./SignaturePad";
 
 interface SignerSessionData {
+  sandbox?: boolean;
   document: {
     id: string;
     title: string;
@@ -90,6 +96,20 @@ export function SigningExperience({ token }: { token: string }) {
   const [showDeclineModal, setShowDeclineModal] = useState(false);
   const [declineReason, setDeclineReason] = useState("");
   const [declining, setDeclining] = useState(false);
+
+  // Client-held blob URL for stateless sandbox completions (survives serverless instance switches)
+  const [sandboxCompletedPdf, setSandboxCompletedPdf] = useState<{
+    blobUrl: string;
+    filename: string;
+  } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (sandboxCompletedPdf?.blobUrl) {
+        URL.revokeObjectURL(sandboxCompletedPdf.blobUrl);
+      }
+    };
+  }, [sandboxCompletedPdf]);
 
   const signPanelRef = useRef<HTMLDivElement | null>(null);
 
@@ -231,14 +251,60 @@ export function SigningExperience({ token }: { token: string }) {
         }),
       });
 
-      const data = (await res.json()) as { error?: string };
+      const data = (await res.json()) as {
+        error?: string;
+        sandbox?: boolean;
+        document_completed?: boolean;
+        signed_at?: string;
+        completed_at?: string;
+        signed_pdf_sha256?: string;
+        filename?: string;
+        pdf_base64?: string;
+        verification_record?: DemoVerificationRecord;
+      };
       if (!res.ok) {
         setSubmitError(data.error || "Could not complete signature.");
         setSubmitting(false);
         return;
       }
 
-      await loadSession(true);
+      if (data.sandbox && data.document_completed && data.pdf_base64) {
+        if (data.verification_record) {
+          saveLocalDemoReceipt(data.verification_record);
+        }
+        const binary = atob(data.pdf_base64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        const blobUrl = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+        setSandboxCompletedPdf({
+          blobUrl,
+          filename: data.filename || "firma-sandbox-signed.pdf",
+        });
+        setSession((prev) =>
+          prev
+            ? {
+                ...prev,
+                document: {
+                  ...prev.document,
+                  status: "completed",
+                  signed_pdf_sha256: data.signed_pdf_sha256 || prev.document.signed_pdf_sha256,
+                  completed_at: data.completed_at || new Date().toISOString(),
+                },
+                signer: {
+                  ...prev.signer,
+                  status: "signed",
+                  signed_at: data.signed_at || new Date().toISOString(),
+                  signed_name: signedName.trim(),
+                  signed_title: signedTitle.trim() || null,
+                },
+              }
+            : prev
+        );
+      } else {
+        await loadSession(true);
+      }
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch {
       setSubmitError("Network error while submitting signature. Please try again.");
@@ -296,10 +362,14 @@ export function SigningExperience({ token }: { token: string }) {
   }
 
   const { document: doc, signer, other_signers } = session;
-  const pdfStreamUrl = `/api/sign/${encodeURIComponent(token)}/pdf${
-    doc.status === "completed" ? `?v=${encodeURIComponent(doc.signed_pdf_sha256 || "done")}` : ""
-  }`;
-  const pdfDownloadUrl = `/api/sign/${encodeURIComponent(token)}/pdf?download=1`;
+  const pdfStreamUrl =
+    sandboxCompletedPdf?.blobUrl ||
+    `/api/sign/${encodeURIComponent(token)}/pdf${
+      doc.status === "completed" ? `?v=${encodeURIComponent(doc.signed_pdf_sha256 || "done")}` : ""
+    }`;
+  const pdfDownloadUrl =
+    sandboxCompletedPdf?.blobUrl || `/api/sign/${encodeURIComponent(token)}/pdf?download=1`;
+  const pdfDownloadName = sandboxCompletedPdf?.filename;
 
   return (
     <div className="min-h-screen bg-[#f5f5f3]">
@@ -314,9 +384,17 @@ export function SigningExperience({ token }: { token: string }) {
               F
             </Link>
             <div className="min-w-0">
-              <h1 className="truncate text-sm font-semibold text-slate-900 sm:text-base">
-                {doc.title}
-              </h1>
+              <div className="flex items-center gap-2">
+                <h1 className="truncate text-sm font-semibold text-slate-900 sm:text-base">
+                  {doc.title}
+                </h1>
+                {session.sandbox && (
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700 ring-1 ring-amber-200">
+                    <Sparkles className="h-2.5 w-2.5" />
+                    MCP Sandbox · 1h TTL
+                  </span>
+                )}
+              </div>
               <p className="truncate text-xs text-slate-500">
                 From <span className="font-medium text-slate-700">{doc.sender_name}</span> ·{" "}
                 {renderedPages} {renderedPages === 1 ? "page" : "pages"} ·{" "}
@@ -351,6 +429,7 @@ export function SigningExperience({ token }: { token: string }) {
 
             <a
               href={pdfDownloadUrl}
+              download={pdfDownloadName}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:border-slate-300 hover:bg-slate-50"
             >
               <Download className="h-3.5 w-3.5" />
@@ -409,6 +488,7 @@ export function SigningExperience({ token }: { token: string }) {
               <div className="flex shrink-0 flex-wrap items-center gap-2">
                 <a
                   href={pdfDownloadUrl}
+                  download={pdfDownloadName}
                   className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-emerald-800"
                 >
                   <Download className="h-4 w-4" />
@@ -585,7 +665,7 @@ export function SigningExperience({ token }: { token: string }) {
                     <label className="mb-1.5 block text-xs font-medium text-slate-700">
                       Your Signature <span className="text-red-500">*</span>
                     </label>
-                    <SignaturePad defaultName={signer.name} onChange={handleSignatureChange} />
+                    <SignaturePad defaultName={signedName} onChange={handleSignatureChange} />
                   </div>
 
                   {/* ESIGN Act Disclosure */}

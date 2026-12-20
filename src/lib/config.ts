@@ -29,8 +29,16 @@ export function getConfig() {
     // ignore malformed URL
   }
 
+  const demoMode = process.env.FIRMA_DEMO_MODE === "true";
+  const apiKey = process.env.FIRMA_API_KEY || "";
+  const sandboxApiKey = demoMode
+    ? (process.env.FIRMA_SANDBOX_API_KEY || "firma_demo_sandbox").trim()
+    : "";
+  const sandboxSecret =
+    process.env.FIRMA_SANDBOX_SECRET || apiKey || "firma-ephemeral-sandbox-dev-secret";
+
   return {
-    apiKey: process.env.FIRMA_API_KEY || "",
+    apiKey,
     baseUrl,
     orgName: process.env.FIRMA_ORG_NAME || "Firma",
     ownerEmail: (process.env.FIRMA_OWNER_EMAIL || "").trim().toLowerCase(),
@@ -41,7 +49,9 @@ export function getConfig() {
     webhookUrl: process.env.FIRMA_WEBHOOK_URL || "",
     webhookSecret: process.env.FIRMA_WEBHOOK_SECRET || "",
     isVercel: Boolean(process.env.VERCEL),
-    demoMode: process.env.FIRMA_DEMO_MODE === "true",
+    demoMode,
+    sandboxApiKey,
+    sandboxSecret,
     localDataDir: process.env.FIRMA_LOCAL_DATA_DIR || ".firma-data",
   };
 }

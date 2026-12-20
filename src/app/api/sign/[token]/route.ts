@@ -1,4 +1,10 @@
+import { getConfig } from "@/lib/config";
 import { extractClientInfo, requestOrigin } from "@/lib/crypto";
+import {
+  getSandboxSignerSession,
+  isSandboxToken,
+  SandboxExpiredError,
+} from "@/lib/sandbox";
 import { getSignerSession } from "@/lib/service";
 import { ESIGN_CONSENT_VERSION, ESIGN_DISCLOSURE_TEXT } from "@/lib/types";
 
@@ -13,6 +19,37 @@ export async function GET(
   const { ip, userAgent } = extractClientInfo(request);
   const url = new URL(request.url);
   const recordView = url.searchParams.get("peek") !== "1";
+
+  if (isSandboxToken(token)) {
+    if (!getConfig().demoMode) {
+      return Response.json({ error: "Signing link not found or invalid." }, { status: 404 });
+    }
+    try {
+      const session = await getSandboxSignerSession(
+        token,
+        { ip, userAgent, origin: requestOrigin(request) },
+        recordView
+      );
+      if (!session) {
+        return Response.json({ error: "Sandbox signing link not found or invalid." }, { status: 404 });
+      }
+      return Response.json({
+        ...session,
+        esign_disclosure: {
+          version: ESIGN_CONSENT_VERSION,
+          text: ESIGN_DISCLOSURE_TEXT,
+        },
+      });
+    } catch (err) {
+      if (err instanceof SandboxExpiredError) {
+        return Response.json({ error: err.message }, { status: 410 });
+      }
+      return Response.json(
+        { error: err instanceof Error ? err.message : "Could not load sandbox session." },
+        { status: 400 }
+      );
+    }
+  }
 
   const session = await getSignerSession(
     token,

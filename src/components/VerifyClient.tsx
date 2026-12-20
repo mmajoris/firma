@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   CheckCircle2,
   FileSearch,
+  Info,
   Loader2,
   Search,
   ShieldAlert,
@@ -12,43 +13,18 @@ import {
   Sparkles,
   Upload,
 } from "lucide-react";
-import { DEMO_RECEIPT_STORAGE_KEY } from "@/lib/types";
+import {
+  isDemoDocumentId,
+  isSandboxDocumentId,
+  lookupLocalDemoReceipt,
+  type DemoVerificationRecord,
+} from "@/lib/demo-receipts";
 
-interface VerificationResult {
-  verified: boolean;
-  matched_by: "document_id" | "signed_pdf_sha256" | "original_pdf_sha256" | null;
-  hash_matches_signed_pdf: boolean | null;
-  demo?: boolean;
-  audit_chain?: {
-    valid: boolean;
-    count: number;
-  };
-  document: {
-    id: string;
-    title: string;
-    status: string;
-    sender_name: string;
-    page_count: number;
-    original_pdf_sha256: string;
-    signed_pdf_sha256: string | null;
-    created_at: string;
-    completed_at: string | null;
-    signers: Array<{
-      name: string;
-      role: string | null;
-      status: string;
-      signed_at: string | null;
-      esign_consent_version: string | null;
-      esign_consent_accepted_at: string | null;
-    }>;
-    audit_events: Array<{
-      id: string;
-      event_type: string;
-      actor_name: string | null;
-      created_at: string;
-      event_hash: string;
-    }>;
-  } | null;
+interface VerificationResult extends DemoVerificationRecord {
+  demo_ephemeral?: boolean;
+  sandbox_ephemeral?: boolean;
+  demo_stateless?: boolean;
+  message?: string;
 }
 
 async function computeFileSha256(file: File): Promise<string> {
@@ -57,39 +33,6 @@ async function computeFileSha256(file: File): Promise<string> {
   return Array.from(new Uint8Array(digest))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
-}
-
-function lookupDemoReceipt(params: { id?: string; sha256?: string }): VerificationResult | null {
-  try {
-    const raw = window.sessionStorage.getItem(DEMO_RECEIPT_STORAGE_KEY);
-    if (!raw) return null;
-    const receipts = JSON.parse(raw) as VerificationResult[];
-    const needleId = params.id?.trim();
-    const needleSha = params.sha256?.trim().toLowerCase();
-
-    for (const r of receipts) {
-      if (!r.document) continue;
-      if (needleSha) {
-        if (r.document.signed_pdf_sha256?.toLowerCase() === needleSha) {
-          return { ...r, matched_by: "signed_pdf_sha256", hash_matches_signed_pdf: true, demo: true };
-        }
-        if (r.document.original_pdf_sha256.toLowerCase() === needleSha) {
-          return {
-            ...r,
-            matched_by: "original_pdf_sha256",
-            hash_matches_signed_pdf: false,
-            demo: true,
-          };
-        }
-      }
-      if (needleId && r.document.id === needleId) {
-        return { ...r, matched_by: "document_id", hash_matches_signed_pdf: null, demo: true };
-      }
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return null;
 }
 
 export function VerifyClient({
@@ -104,20 +47,24 @@ export function VerifyClient({
   const [computedHash, setComputedHash] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
   const [result, setResult] = useState<VerificationResult | null>(null);
+  const [lastQuery, setLastQuery] = useState<{ id?: string; sha256?: string } | null>(null);
   const [searched, setSearched] = useState(false);
 
   const runVerify = useCallback(
     async (params: { id?: string; sha256?: string }) => {
       setLoading(true);
       setSearched(true);
+      setLastQuery(params);
+      const canUseLocalReceipt =
+        demoMode || isDemoDocumentId(params.id) || isSandboxDocumentId(params.id);
       try {
         const qs = params.sha256
           ? `sha256=${encodeURIComponent(params.sha256)}`
           : `id=${encodeURIComponent(params.id || "")}`;
         const res = await fetch(`/api/verify?${qs}`, { cache: "no-store" });
         const data = (await res.json()) as VerificationResult;
-        if (!data.document && demoMode) {
-          const demoMatch = lookupDemoReceipt(params);
+        if (!data.document && canUseLocalReceipt) {
+          const demoMatch = lookupLocalDemoReceipt(params);
           if (demoMatch) {
             setResult(demoMatch);
             return;
@@ -125,8 +72,8 @@ export function VerifyClient({
         }
         setResult(data);
       } catch {
-        if (demoMode) {
-          const demoMatch = lookupDemoReceipt(params);
+        if (canUseLocalReceipt) {
+          const demoMatch = lookupLocalDemoReceipt(params);
           if (demoMatch) {
             setResult(demoMatch);
             return;
@@ -137,6 +84,8 @@ export function VerifyClient({
           matched_by: null,
           hash_matches_signed_pdf: null,
           document: null,
+          demo_ephemeral: isDemoDocumentId(params.id),
+          sandbox_ephemeral: isSandboxDocumentId(params.id),
         });
       } finally {
         setLoading(false);
@@ -302,7 +251,11 @@ export function VerifyClient({
                       {result.audit_chain?.valid
                         ? `VERIFIED (${result.audit_chain.count} cryptographically chained events)`
                         : "FAILED"}
-                      {result.demo ? " · Interactive Demo Session" : ""}
+                      {result.sandbox
+                        ? " · Public MCP Sandbox (1h TTL)"
+                        : result.demo
+                          ? " · Interactive Demo Session"
+                          : ""}
                     </p>
                   </div>
                 </div>
@@ -427,13 +380,45 @@ export function VerifyClient({
                   </div>
                 </div>
               </div>
+            ) : result.demo_ephemeral ||
+              result.sandbox_ephemeral ||
+              isDemoDocumentId(lastQuery?.id) ||
+              isSandboxDocumentId(lastQuery?.id) ? (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50/90 p-6 text-center">
+                <Info className="mx-auto h-8 w-8 text-amber-600" />
+                <h2 className="mt-2 text-base font-semibold text-amber-950">
+                  {result.sandbox_ephemeral || isSandboxDocumentId(lastQuery?.id)
+                    ? "Ephemeral Sandbox Document Not Stored Permanently"
+                    : "Stateless Demo Record Lives Only in Your Signing Browser"}
+                </h2>
+                <p className="mx-auto mt-1.5 max-w-xl text-sm leading-relaxed text-amber-900">
+                  {result.sandbox_ephemeral || isSandboxDocumentId(lastQuery?.id)
+                    ? "Public MCP sandbox documents expire automatically after 1 hour and are not saved to a permanent database. This is not a tamper error — drop your downloaded PDF above to compute its local SHA-256 fingerprint and compare it against the Certificate of Completion."
+                    : "The interactive /demo runs completely statelessly with zero server storage, so demo receipts only live in the browser where you signed (opening in another browser or private window won't see it). Drop your downloaded PDF above to compute its local SHA-256 fingerprint and compare it against Page 3."}
+                </p>
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                  <Link
+                    href="/demo"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-slate-800"
+                  >
+                    Open Live Signing Demo
+                  </Link>
+                  <Link
+                    href="/#mcp"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-white px-4 py-2 text-xs font-semibold text-amber-950 transition hover:bg-amber-100/60"
+                  >
+                    Try Public MCP Sandbox
+                  </Link>
+                </div>
+              </div>
             ) : (
               <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
                 <ShieldAlert className="mx-auto h-8 w-8 text-red-600" />
                 <h2 className="mt-2 text-base font-semibold text-red-950">No Matching Record</h2>
-                <p className="mt-1 text-sm text-red-800">
-                  No document matched that Document ID or SHA-256 fingerprint. If a PDF was modified
-                  after signing, its SHA-256 hash will no longer match the sealed record.
+                <p className="mx-auto mt-1 max-w-xl text-sm text-red-800">
+                  {result.demo_stateless
+                    ? "No local demo receipt or active 1-hour sandbox record matched this lookup. This public demo runs without a server database; drop a PDF you signed in this browser or deploy self-hosted Firma for permanent record verification."
+                    : "No document matched that Document ID or SHA-256 fingerprint. If a PDF was modified after signing, its SHA-256 hash will no longer match the sealed record."}
                 </p>
               </div>
             )}

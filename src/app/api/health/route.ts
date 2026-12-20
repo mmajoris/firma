@@ -15,5 +15,7 @@ export async function GET() {
     email_configured: Boolean(cfg.resendApiKey),
     webhook_configured: Boolean(cfg.webhookUrl),
     auth_configured: Boolean(cfg.apiKey),
+    demo_mode: cfg.demoMode,
+    sandbox_mcp_enabled: cfg.demoMode && Boolean(cfg.sandboxApiKey),
   });
 }

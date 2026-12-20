@@ -2,6 +2,15 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getDb } from "../db";
 import {
+  createSandboxDocument,
+  getSandboxDocumentSummary,
+  getSandboxEntryById,
+  listSandboxDocumentSummaries,
+  sendSandboxReminder,
+  verifySandboxPublic,
+  voidSandboxDocument,
+} from "../sandbox";
+import {
   createDocument,
   createFieldInputSchema,
   createSignerInputSchema,
@@ -26,7 +35,13 @@ function jsonResult(data: unknown, isError = false) {
   };
 }
 
-export function createFirmaMcpServer(ctx: RequestContext): McpServer {
+export function createFirmaMcpServer(
+  ctx: RequestContext,
+  options: { sandboxScope?: string } = {}
+): McpServer {
+  const isSandbox = Boolean(options.sandboxScope);
+  const sandboxScope = options.sandboxScope || "";
+
   const server = new McpServer({
     name: "firma",
     version: "1.0.0",
@@ -65,7 +80,9 @@ export function createFirmaMcpServer(ctx: RequestContext): McpServer {
     },
     async (args) => {
       try {
-        const result = await createDocument(args, ctx);
+        const result = isSandbox
+          ? await createSandboxDocument(args, sandboxScope, ctx)
+          : await createDocument(args, ctx);
         return jsonResult(result);
       } catch (err) {
         return jsonResult({ error: err instanceof Error ? err.message : String(err) }, true);
@@ -86,10 +103,16 @@ export function createFirmaMcpServer(ctx: RequestContext): McpServer {
     },
     async (args) => {
       try {
-        const res = await listDocumentSummaries(
-          { status: args.status, limit: args.limit ?? 25, offset: args.offset ?? 0 },
-          ctx.origin
-        );
+        const res = isSandbox
+          ? listSandboxDocumentSummaries(
+              sandboxScope,
+              { status: args.status, limit: args.limit ?? 25, offset: args.offset ?? 0 },
+              ctx.origin
+            )
+          : await listDocumentSummaries(
+              { status: args.status, limit: args.limit ?? 25, offset: args.offset ?? 0 },
+              ctx.origin
+            );
         return jsonResult(res);
       } catch (err) {
         return jsonResult({ error: err instanceof Error ? err.message : String(err) }, true);
@@ -105,8 +128,19 @@ export function createFirmaMcpServer(ctx: RequestContext): McpServer {
     },
     async ({ document_id }) => {
       try {
-        const summary = await getDocumentSummary(document_id, ctx.origin);
-        if (!summary) return jsonResult({ error: `Document not found: ${document_id}` }, true);
+        const summary = isSandbox
+          ? getSandboxDocumentSummary(document_id, ctx.origin)
+          : await getDocumentSummary(document_id, ctx.origin);
+        if (!summary) {
+          return jsonResult(
+            {
+              error: isSandbox
+                ? `Sandbox document not found or expired: ${document_id} (sandbox documents expire after 1 hour and live in instance memory).`
+                : `Document not found: ${document_id}`,
+            },
+            true
+          );
+        }
         return jsonResult(summary);
       } catch (err) {
         return jsonResult({ error: err instanceof Error ? err.message : String(err) }, true);
@@ -122,12 +156,24 @@ export function createFirmaMcpServer(ctx: RequestContext): McpServer {
     },
     async ({ document_id }) => {
       try {
-        const summary = await getDocumentSummary(document_id, ctx.origin);
-        if (!summary) return jsonResult({ error: `Document not found: ${document_id}` }, true);
+        const summary = isSandbox
+          ? getSandboxDocumentSummary(document_id, ctx.origin)
+          : await getDocumentSummary(document_id, ctx.origin);
+        if (!summary) {
+          return jsonResult(
+            {
+              error: isSandbox
+                ? `Sandbox document not found or expired: ${document_id}`
+                : `Document not found: ${document_id}`,
+            },
+            true
+          );
+        }
         return jsonResult({
           document_id: summary.id,
           title: summary.title,
           status: summary.status,
+          ...(isSandbox ? { sandbox: true } : {}),
           signers: summary.signers.map((s) => ({
             id: s.id,
             name: s.name,
@@ -153,7 +199,9 @@ export function createFirmaMcpServer(ctx: RequestContext): McpServer {
     },
     async ({ document_id, signer }) => {
       try {
-        const res = await sendSignerReminder(document_id, signer, ctx);
+        const res = isSandbox
+          ? sendSandboxReminder(document_id, signer, ctx)
+          : await sendSignerReminder(document_id, signer, ctx);
         return jsonResult(res);
       } catch (err) {
         return jsonResult({ error: err instanceof Error ? err.message : String(err) }, true);
@@ -170,7 +218,9 @@ export function createFirmaMcpServer(ctx: RequestContext): McpServer {
     },
     async ({ document_id, reason }) => {
       try {
-        const res = await voidDocument(document_id, reason, ctx);
+        const res = isSandbox
+          ? voidSandboxDocument(document_id, reason, ctx)
+          : await voidDocument(document_id, reason, ctx);
         return jsonResult(res);
       } catch (err) {
         return jsonResult({ error: err instanceof Error ? err.message : String(err) }, true);
@@ -190,6 +240,38 @@ export function createFirmaMcpServer(ctx: RequestContext): McpServer {
     },
     async ({ document_id, include_base64 }) => {
       try {
+        if (isSandbox) {
+          const entry = getSandboxEntryById(document_id);
+          if (!entry) {
+            return jsonResult(
+              { error: `Sandbox document not found or expired: ${document_id}` },
+              true
+            );
+          }
+          if (!entry.signedPdfBytes) {
+            return jsonResult(
+              {
+                error: `Document ${document_id} is not completed yet (current status: ${entry.document.status}).`,
+                status: entry.document.status,
+                sandbox: true,
+              },
+              true
+            );
+          }
+          const summary = getSandboxDocumentSummary(document_id, ctx.origin);
+          return jsonResult({
+            sandbox: true,
+            document_id,
+            title: entry.document.title,
+            status: entry.document.status,
+            completed_at: entry.document.completed_at,
+            signed_pdf_sha256: entry.document.signed_pdf_sha256,
+            download_signed_url: summary?.download_signed_url,
+            verify_url: summary?.verify_url,
+            ...(include_base64 ? { pdf_base64: entry.signedPdfBytes.toString("base64") } : {}),
+          });
+        }
+
         const db = getDb();
         const details = await db.getDocumentWithDetails(document_id);
         if (!details) return jsonResult({ error: `Document not found: ${document_id}` }, true);
@@ -237,6 +319,20 @@ export function createFirmaMcpServer(ctx: RequestContext): McpServer {
       try {
         if (!document_id && !sha256) {
           return jsonResult({ error: "Provide either document_id or sha256." }, true);
+        }
+        if (isSandbox) {
+          const res = verifySandboxPublic({ documentId: document_id, sha256 });
+          if (!res) {
+            return jsonResult({
+              verified: false,
+              matched_by: null,
+              document: null,
+              sandbox: true,
+              message:
+                "No active sandbox document matched (sandbox documents expire after 1 hour).",
+            });
+          }
+          return jsonResult(res);
         }
         const res = await verifyDocumentPublic({ documentId: document_id, sha256 });
         return jsonResult(res);

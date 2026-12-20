@@ -460,6 +460,213 @@ async function main() {
   );
   const demoSignedPdf = await PDFDocument.load(demoSignedBytes);
   assert.ok(demoSignedPdf.getPageCount() >= 3, "Demo signed PDF should have >= 3 pages");
+
+  console.log("13. Testing /api/verify clean 404s for demo/sandbox IDs and stateless Vercel mode...");
+  const prevVercel = process.env.VERCEL;
+  process.env.VERCEL = "1";
+  const demoVerifyRes = await verifyRoute.GET(
+    new Request("https://firma-open.com/api/verify?id=doc_demo_1234567890ab")
+  );
+  assert.equal(demoVerifyRes.status, 404, "Demo ID lookup should return 404, not 500");
+  const demoVerifyJson = (await demoVerifyRes.json()) as {
+    verified: boolean;
+    demo_ephemeral?: boolean;
+    message?: string;
+  };
+  assert.equal(demoVerifyJson.verified, false);
+  assert.equal(demoVerifyJson.demo_ephemeral, true);
+  assert.ok(demoVerifyJson.message && demoVerifyJson.message.length > 10);
+
+  const statelessVerifyRes = await verifyRoute.GET(
+    new Request("https://firma-open.com/api/verify?id=doc_nonexistent")
+  );
+  assert.equal(statelessVerifyRes.status, 404, "Stateless demo host should return 404, not 500");
+  if (prevVercel === undefined) delete process.env.VERCEL;
+  else process.env.VERCEL = prevVercel;
+
+  console.log("14. Testing Public MCP Sandbox (disabled when FIRMA_DEMO_MODE unset, full flow when enabled)...");
+  const { resetSandboxStoreForTests } = await import("../src/lib/sandbox");
+  const signPdfRoute = await import("../src/app/api/sign/[token]/pdf/route");
+
+  const sandboxMcpCall = async (body: unknown, key = "firma_demo_sandbox") => {
+    const req = new Request("https://firma-open.com/mcp", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        Authorization: `Bearer ${key}`,
+      },
+      body: JSON.stringify(body),
+    });
+    return mcpRoute.POST(req);
+  };
+
+  delete process.env.FIRMA_DEMO_MODE;
+  const sandboxDisabledRes = await sandboxMcpCall({
+    jsonrpc: "2.0",
+    id: 100,
+    method: "tools/list",
+  });
+  assert.equal(
+    sandboxDisabledRes.status,
+    401,
+    "Sandbox key must be rejected with 401 when FIRMA_DEMO_MODE is unset"
+  );
+
+  process.env.FIRMA_DEMO_MODE = "true";
+  resetSandboxStoreForTests();
+
+  const mcpInfoRes = await mcpRoute.GET(new Request("https://firma-open.com/mcp"));
+  const mcpInfoJson = (await mcpInfoRes.json()) as {
+    sandbox?: { enabled: boolean; api_key: string; ttl_minutes: number };
+  };
+  assert.equal(mcpInfoJson.sandbox?.enabled, true);
+  assert.equal(mcpInfoJson.sandbox?.api_key, "firma_demo_sandbox");
+  assert.equal(mcpInfoJson.sandbox?.ttl_minutes, 60);
+
+  // SSRF guard: pdf_url rejected in sandbox
+  const ssrfAttempt = await sandboxMcpCall({
+    jsonrpc: "2.0",
+    id: 101,
+    method: "tools/call",
+    params: {
+      name: "create_document",
+      arguments: {
+        title: "SSRF Test",
+        pdf_url: "http://169.254.169.254/latest/meta-data/",
+        signers: [{ name: "Test", email: "test@example.com" }],
+      },
+    },
+  });
+  const ssrfPayload = (await ssrfAttempt.json()) as { result: { isError?: boolean } };
+  assert.equal(ssrfPayload.result.isError, true, "Sandbox must reject pdf_url");
+
+  // Create sandbox document with caller tag _alice
+  const sbxCreateRes = await sandboxMcpCall(
+    {
+      jsonrpc: "2.0",
+      id: 102,
+      method: "tools/call",
+      params: {
+        name: "create_document",
+        arguments: {
+          title: "Sandbox Mutual NDA",
+          markdown: "# Sandbox NDA\n\nConfidential terms for testing MCP orchestration.",
+          sender_name: "Sandbox Corp",
+          signers: [{ name: "Sam Signer", email: "sam@example.com", role: "Partner" }],
+        },
+      },
+    },
+    "firma_demo_sandbox_alice"
+  );
+  assert.equal(sbxCreateRes.status, 200);
+  const sbxCreatePayload = (await sbxCreateRes.json()) as {
+    result: { content: Array<{ text: string }>; isError?: boolean };
+  };
+  assert.ok(!sbxCreatePayload.result.isError, sbxCreatePayload.result.content[0]?.text);
+  const sbxDoc = JSON.parse(sbxCreatePayload.result.content[0].text);
+  assert.equal(sbxDoc.sandbox, true);
+  assert.ok(sbxDoc.id.startsWith("doc_sbx_"));
+  assert.ok(sbxDoc.expires_at, "Sandbox document must have 1-hour expires_at");
+  const sbxToken = sbxDoc.signers[0].signing_url.split("/s/")[1];
+  assert.ok(sbxToken.startsWith("sbx_"));
+
+  // Caller isolation: _bob's list_documents must NOT see _alice's document
+  const bobListRes = await sandboxMcpCall(
+    {
+      jsonrpc: "2.0",
+      id: 103,
+      method: "tools/call",
+      params: { name: "list_documents", arguments: {} },
+    },
+    "firma_demo_sandbox_bob"
+  );
+  const bobListPayload = (await bobListRes.json()) as {
+    result: { content: Array<{ text: string }> };
+  };
+  const bobList = JSON.parse(bobListPayload.result.content[0].text);
+  assert.equal(bobList.total, 0, "Different sandbox callers must not see each other's documents");
+
+  // Cold-start simulation: wipe in-memory sandbox store completely and verify token still works!
+  resetSandboxStoreForTests();
+  const sbxSessionRes = await signSessionRoute.GET(
+    new Request(`https://firma-open.com/api/sign/${encodeURIComponent(sbxToken)}`),
+    { params: Promise.resolve({ token: sbxToken }) }
+  );
+  assert.equal(sbxSessionRes.status, 200, "Stateless sandbox token must survive cold starts");
+  const sbxSession = (await sbxSessionRes.json()) as {
+    sandbox?: boolean;
+    document: { id: string; original_pdf_sha256: string };
+  };
+  assert.equal(sbxSession.sandbox, true);
+  assert.equal(sbxSession.document.id, sbxDoc.id);
+  assert.equal(
+    sbxSession.document.original_pdf_sha256,
+    sbxDoc.original_pdf_sha256,
+    "Reconstructed sandbox PDF must produce byte-identical original_pdf_sha256"
+  );
+
+  const sbxOriginalPdfRes = await signPdfRoute.GET(
+    new Request(`https://firma-open.com/api/sign/${encodeURIComponent(sbxToken)}/pdf`),
+    { params: Promise.resolve({ token: sbxToken }) }
+  );
+  assert.equal(sbxOriginalPdfRes.status, 200);
+  assert.equal(sbxOriginalPdfRes.headers.get("content-type"), "application/pdf");
+
+  const sbxCompleteRes = await signCompleteRoute.POST(
+    new Request(`https://firma-open.com/api/sign/${encodeURIComponent(sbxToken)}/complete`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        esign_consent: true,
+        signed_name: "Sam Signer",
+        signed_title: "Partner",
+        signature_type: "type",
+        signature_typed_text: "Sam Signer",
+        signature_font: "dancing",
+        signature_png_base64: SAMPLE_PNG_BASE64,
+      }),
+    }),
+    { params: Promise.resolve({ token: sbxToken }) }
+  );
+  assert.equal(sbxCompleteRes.status, 200);
+  const sbxCompleteJson = (await sbxCompleteRes.json()) as {
+    sandbox: boolean;
+    document_completed: boolean;
+    signed_pdf_sha256: string;
+    pdf_base64: string;
+    verification_record: { verified: boolean; sandbox: boolean };
+  };
+  assert.equal(sbxCompleteJson.sandbox, true);
+  assert.equal(sbxCompleteJson.document_completed, true);
+  assert.equal(sbxCompleteJson.verification_record.verified, true);
+  assert.equal(sbxCompleteJson.verification_record.sandbox, true);
+
+  const sbxVerifyRes = await verifyRoute.GET(
+    new Request(`https://firma-open.com/api/verify?sha256=${sbxCompleteJson.signed_pdf_sha256}`)
+  );
+  assert.equal(sbxVerifyRes.status, 200);
+  const sbxVerifyJson = (await sbxVerifyRes.json()) as { verified: boolean; sandbox?: boolean };
+  assert.equal(sbxVerifyJson.verified, true);
+  assert.equal(sbxVerifyJson.sandbox, true);
+
+  const sbxGetPdfRes = await sandboxMcpCall(
+    {
+      jsonrpc: "2.0",
+      id: 104,
+      method: "tools/call",
+      params: { name: "get_signed_pdf", arguments: { document_id: sbxDoc.id } },
+    },
+    "firma_demo_sandbox_alice"
+  );
+  const sbxGetPdfPayload = (await sbxGetPdfRes.json()) as {
+    result: { content: Array<{ text: string }>; isError?: boolean };
+  };
+  assert.ok(!sbxGetPdfPayload.result.isError);
+  const sbxGetPdf = JSON.parse(sbxGetPdfPayload.result.content[0].text);
+  assert.equal(sbxGetPdf.signed_pdf_sha256, sbxCompleteJson.signed_pdf_sha256);
+
+  resetSandboxStoreForTests();
   delete process.env.FIRMA_DEMO_MODE;
 
   // Cleanup test dir
