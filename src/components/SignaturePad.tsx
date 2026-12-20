@@ -134,14 +134,15 @@ export function SignaturePad({ defaultName, onChange }: SignaturePadProps) {
 
   useEffect(() => {
     if (mode === "draw") {
-      // Wait a frame so layout dimensions exist
+      setHasStrokes(false);
+      // Wait a frame so layout dimensions exist when switching into draw mode
       const id = requestAnimationFrame(() => {
         initDrawCanvas();
-        if (!hasStrokes) onChange(null);
+        onChange(null);
       });
       return () => cancelAnimationFrame(id);
     }
-  }, [mode, initDrawCanvas, hasStrokes, onChange]);
+  }, [mode, initDrawCanvas, onChange]);
 
   const getPoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current!;

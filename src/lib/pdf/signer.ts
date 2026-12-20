@@ -7,7 +7,7 @@ import type {
   FieldRecord,
   SignerRecord,
 } from "../types";
-import { sanitizeWinAnsi, wrapText } from "./text";
+import { sanitizeWinAnsi, truncateToWidth, wrapText } from "./text";
 
 const LETTER_W = 612;
 const LETTER_H = 792;
@@ -234,6 +234,10 @@ export async function finalizeSignedPdf(params: {
     for (const signer of params.signers) {
       const cardH = 132;
       if (y - cardH < MARGIN + 30) {
+        execPage.drawText(
+          sanitizeWinAnsi(`Document ID: ${params.document.id}  |  Original SHA-256: ${params.document.original_pdf_sha256.slice(0, 24)}...`),
+          { x: MARGIN, y: 26, size: 7.5, font: fontMono, color: C_MUTED }
+        );
         execPage = pdfDoc.addPage([LETTER_W, LETTER_H]);
         y = LETTER_H - MARGIN;
       }
@@ -249,10 +253,14 @@ export async function finalizeSignedPdf(params: {
         borderWidth: 0.9,
       });
 
-      // Top role/signer strip
+      const statusBadge = signer.status === "signed" ? "ELECTRONICALLY SIGNED" : signer.status.toUpperCase();
+      const badgeW = fontBold.widthOfTextAtSize(statusBadge, 8) + 12;
+
+      // Top role/signer strip (truncated cleanly so it never collides with badge)
       const roleLabel = signer.role ? `${signer.role.toUpperCase()}  |  ` : "";
+      const maxHeaderW = INNER_W - badgeW - 36;
       execPage.drawText(
-        sanitizeWinAnsi(`${roleLabel}${signer.signed_name || signer.name}`),
+        truncateToWidth(`${roleLabel}${signer.signed_name || signer.name}`, fontBold, 10.5, maxHeaderW),
         {
           x: MARGIN + 14,
           y: y - 20,
@@ -262,8 +270,6 @@ export async function finalizeSignedPdf(params: {
         }
       );
 
-      const statusBadge = signer.status === "signed" ? "ELECTRONICALLY SIGNED" : signer.status.toUpperCase();
-      const badgeW = fontBold.widthOfTextAtSize(statusBadge, 8) + 12;
       execPage.drawRectangle({
         x: MARGIN + INNER_W - badgeW - 12,
         y: y - 24,
@@ -325,9 +331,10 @@ export async function finalizeSignedPdf(params: {
         ["Signed At:", fmtUtc(signer.signed_at)],
         ["IP Address:", signer.signed_ip || "N/A"],
       ];
+      const maxMetaValW = MARGIN + INNER_W - (colX + 82) - 10;
       for (const [k, v] of rows) {
         execPage.drawText(k, { x: colX, y: metaY, size: 8.5, font: fontBold, color: C_MUTED });
-        execPage.drawText(sanitizeWinAnsi(v).slice(0, 42), {
+        execPage.drawText(truncateToWidth(v, fontRegular, 8.5, maxMetaValW), {
           x: colX + 82,
           y: metaY,
           size: 8.5,
@@ -417,6 +424,7 @@ export async function finalizeSignedPdf(params: {
   ];
 
   let sy = cy - 16;
+  const maxSummaryValW = INNER_W - 144;
   for (const [label, val] of summaryRows) {
     certPage.drawText(label + ":", {
       x: MARGIN + 12,
@@ -426,11 +434,13 @@ export async function finalizeSignedPdf(params: {
       color: C_MUTED,
     });
     const isMono = label.includes("SHA-256") || label === "Document ID";
-    certPage.drawText(sanitizeWinAnsi(val).slice(0, 74), {
+    const valFont = isMono ? fontMono : label === "Status" ? fontBold : fontRegular;
+    const valSize = isMono ? 7.8 : 8.5;
+    certPage.drawText(truncateToWidth(val, valFont, valSize, maxSummaryValW), {
       x: MARGIN + 132,
       y: sy,
-      size: isMono ? 7.8 : 8.5,
-      font: isMono ? fontMono : label === "Status" ? fontBold : fontRegular,
+      size: valSize,
+      font: valFont,
       color: label === "Status" || label === "Audit Chain Integrity" ? C_GREEN : C_INK,
     });
     sy -= 14.5;
@@ -459,8 +469,14 @@ export async function finalizeSignedPdf(params: {
       borderWidth: 0.75,
     });
 
+    const maxSignerTextW = INNER_W - 140;
     certPage.drawText(
-      sanitizeWinAnsi(`${signer.signed_name || signer.name} <${signer.email}>${signer.role ? ` (${signer.role})` : ""}`),
+      truncateToWidth(
+        `${signer.signed_name || signer.name} <${signer.email}>${signer.role ? ` (${signer.role})` : ""}`,
+        fontBold,
+        9.5,
+        maxSignerTextW
+      ),
       { x: MARGIN + 10, y: cy - 15, size: 9.5, font: fontBold, color: C_INK }
     );
 
@@ -468,10 +484,10 @@ export async function finalizeSignedPdf(params: {
       `Signed: ${fmtUtc(signer.signed_at)}   |   Viewed: ${fmtUtc(signer.viewed_at)}`,
       `ESIGN Consent: ${signer.esign_consent_version || "ESIGN-UETA-2026-v1"} accepted at ${fmtUtc(signer.esign_consent_accepted_at)}`,
       `IP Address: ${signer.signed_ip || "N/A"}   |   Method: ${signer.signature_type || "electronic"}`,
-      `User-Agent: ${(signer.signed_user_agent || "N/A").slice(0, 72)}`,
+      `User-Agent: ${signer.signed_user_agent || "N/A"}`,
     ];
     detailLines.forEach((dl, i) => {
-      certPage.drawText(sanitizeWinAnsi(dl), {
+      certPage.drawText(truncateToWidth(dl, fontRegular, 7.5, maxSignerTextW), {
         x: MARGIN + 10,
         y: cy - 29 - i * 11.5,
         size: 7.5,
@@ -583,8 +599,13 @@ export async function finalizeSignedPdf(params: {
     color: C_GREEN,
   });
   certPage.drawText(
-    sanitizeWinAnsi(`Verify this PDF's SHA-256 fingerprint anytime at: ${verifyUrl}`),
-    { x: MARGIN + 10, y: cy - 26, size: 7.8, font: fontMono, color: C_INK }
+    truncateToWidth(
+      `Verify this PDF's SHA-256 fingerprint anytime at: ${verifyUrl}`,
+      fontMono,
+      7.6,
+      INNER_W - 20
+    ),
+    { x: MARGIN + 10, y: cy - 26, size: 7.6, font: fontMono, color: C_INK }
   );
 
   // Set final PDF metadata

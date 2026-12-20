@@ -10,8 +10,15 @@ export async function GET(request: Request) {
   if (!auth.ok) {
     return Response.json({ error: auth.error }, { status: auth.status ?? 401 });
   }
-  const settings = await getEffectiveSettings();
-  return Response.json(settings);
+  try {
+    const settings = await getEffectiveSettings();
+    return Response.json(settings);
+  } catch (err) {
+    return Response.json(
+      { error: err instanceof Error ? err.message : "Failed to load settings" },
+      { status: 500 }
+    );
+  }
 }
 
 export async function PATCH(request: Request) {

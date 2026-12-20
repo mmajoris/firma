@@ -1,0 +1,11 @@
+.git
+.next
+.vercel
+.firma-data
+.firma-test-e2e
+node_modules
+.env
+.env.*
+!.env.example
+*.log
+docs/screenshots

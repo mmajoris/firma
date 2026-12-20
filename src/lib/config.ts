@@ -30,12 +30,24 @@ export function getConfig() {
   }
 
   const demoMode = process.env.FIRMA_DEMO_MODE === "true";
+  const isVercel = Boolean(process.env.VERCEL);
   const apiKey = process.env.FIRMA_API_KEY || "";
   const sandboxApiKey = demoMode
     ? (process.env.FIRMA_SANDBOX_API_KEY || "firma_demo_sandbox").trim()
     : "";
   const sandboxSecret =
     process.env.FIRMA_SANDBOX_SECRET || apiKey || "firma-ephemeral-sandbox-dev-secret";
+  const blobAccessEnv = (process.env.FIRMA_BLOB_ACCESS || "").trim().toLowerCase();
+  const blobAccess: "private" | "public" | "auto" =
+    blobAccessEnv === "private" || blobAccessEnv === "public" ? blobAccessEnv : "auto";
+  const isStatelessDemo = demoMode && isVercel && !databaseUrl;
+  const storageDriver: "vercel-blob" | "postgres" | "local" = process.env.BLOB_READ_WRITE_TOKEN
+    ? "vercel-blob"
+    : databaseUrl
+      ? "postgres"
+      : "local";
+  const ephemeralStorageWarning =
+    process.env.NODE_ENV === "production" && !isVercel && !databaseUrl && !demoMode;
 
   return {
     apiKey,
@@ -44,12 +56,16 @@ export function getConfig() {
     ownerEmail: (process.env.FIRMA_OWNER_EMAIL || "").trim().toLowerCase(),
     databaseUrl,
     blobToken: process.env.BLOB_READ_WRITE_TOKEN || "",
+    blobAccess,
+    storageDriver,
     resendApiKey: process.env.RESEND_API_KEY || "",
     fromEmail: process.env.FIRMA_FROM_EMAIL || `Firma <sign@${fallbackFromHost}>`,
     webhookUrl: process.env.FIRMA_WEBHOOK_URL || "",
     webhookSecret: process.env.FIRMA_WEBHOOK_SECRET || "",
-    isVercel: Boolean(process.env.VERCEL),
+    isVercel,
     demoMode,
+    isStatelessDemo,
+    ephemeralStorageWarning,
     sandboxApiKey,
     sandboxSecret,
     localDataDir: process.env.FIRMA_LOCAL_DATA_DIR || ".firma-data",

@@ -667,7 +667,132 @@ async function main() {
   assert.equal(sbxGetPdf.signed_pdf_sha256, sbxCompleteJson.signed_pdf_sha256);
 
   resetSandboxStoreForTests();
+
+  console.log("15. Testing stateless Vercel demo returns clean 404s (never 500) on invalid /api/sign/* & /api/admin/login...");
+  process.env.VERCEL = "1";
+  process.env.FIRMA_DEMO_MODE = "true";
+  const invSignSession = await signSessionRoute.GET(
+    new Request("https://firma-open.com/api/sign/invalid_token_xyz"),
+    { params: Promise.resolve({ token: "invalid_token_xyz" }) }
+  );
+  assert.equal(invSignSession.status, 404, "Invalid token on stateless demo must return 404");
+
+  const invSignPdf = await signPdfRoute.GET(
+    new Request("https://firma-open.com/api/sign/invalid_token_xyz/pdf"),
+    { params: Promise.resolve({ token: "invalid_token_xyz" }) }
+  );
+  assert.equal(invSignPdf.status, 404, "Invalid token PDF on stateless demo must return 404");
+
+  const invSignComplete = await signCompleteRoute.POST(
+    new Request("https://firma-open.com/api/sign/invalid_token_xyz/complete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ esign_consent: true }),
+    }),
+    { params: Promise.resolve({ token: "invalid_token_xyz" }) }
+  );
+  assert.equal(invSignComplete.status, 404);
+
+  const invSignDecline = await signDeclineRoute.POST(
+    new Request("https://firma-open.com/api/sign/invalid_token_xyz/decline", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: "nope" }),
+    }),
+    { params: Promise.resolve({ token: "invalid_token_xyz" }) }
+  );
+  assert.equal(invSignDecline.status, 404);
+
+  const demoAdminLogin = await adminLoginRoute.POST(
+    new Request("https://firma-open.com/api/admin/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ api_key: TEST_API_KEY }),
+    })
+  );
+  assert.equal(demoAdminLogin.status, 404, "Admin login must return 404 on stateless demo");
+
+  if (prevVercel === undefined) delete process.env.VERCEL;
+  else process.env.VERCEL = prevVercel;
   delete process.env.FIRMA_DEMO_MODE;
+
+  console.log("16. Testing SSRF guards on pdf_url & webhook_url + CRLF sanitization + API validation...");
+  const { sanitizeWinAnsi } = await import("../src/lib/pdf/text");
+  assert.equal(
+    sanitizeWinAnsi("Clause 1\r\nClause 2\r\n\ufeffSoft\u00adHyphen"),
+    "Clause 1\nClause 2\nSoftHyphen",
+    "CRLF, BOM, and soft hyphens must not turn into ?"
+  );
+
+  for (const badUrl of [
+    "http://169.254.169.254/latest/meta-data/",
+    "http://127.0.0.1:8080/internal.pdf",
+    "http://localhost:3000/secret.pdf",
+    "http://[::1]/secret.pdf",
+    "http://10.0.0.5/internal.pdf",
+  ]) {
+    const ssrfDocRes = await docsRoute.POST(
+      new Request("https://firma.example.com/api/v1/documents", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TEST_API_KEY}`,
+        },
+        body: JSON.stringify({
+          title: "SSRF Probe",
+          pdf_url: badUrl,
+          signers: [{ name: "Test", email: "test@example.com" }],
+        }),
+      })
+    );
+    assert.equal(ssrfDocRes.status, 400, `Expected SSRF block for pdf_url=${badUrl}`);
+  }
+
+  const ssrfWebhookRes = await settingsRoute.PATCH(
+    new Request("https://firma.example.com/api/v1/settings", {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${TEST_API_KEY}`,
+      },
+      body: JSON.stringify({ webhook_url: "http://169.254.169.254/hook" }),
+    })
+  );
+  assert.equal(ssrfWebhookRes.status, 400, "Private/metadata webhook_url must be rejected");
+
+  const badStatusList = await docsRoute.GET(
+    new Request("https://firma.example.com/api/v1/documents?status=bogus", {
+      headers: { Authorization: `Bearer ${TEST_API_KEY}` },
+    })
+  );
+  assert.equal(badStatusList.status, 400, "Invalid status filter should return 400");
+
+  const weirdPaginationList = await docsRoute.GET(
+    new Request("https://firma.example.com/api/v1/documents?limit=abc&offset=-5", {
+      headers: { Authorization: `Bearer ${TEST_API_KEY}` },
+    })
+  );
+  assert.equal(weirdPaginationList.status, 200, "Non-numeric limit/offset should safely default");
+
+  console.log("17. Testing admin login brute-force rate limit...");
+  for (let i = 0; i < 10; i++) {
+    const failRes = await adminLoginRoute.POST(
+      new Request("https://firma.example.com/api/admin/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-forwarded-for": "198.51.100.99" },
+        body: JSON.stringify({ api_key: "wrong" }),
+      })
+    );
+    assert.equal(failRes.status, 401);
+  }
+  const lockedRes = await adminLoginRoute.POST(
+    new Request("https://firma.example.com/api/admin/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-forwarded-for": "198.51.100.99" },
+      body: JSON.stringify({ api_key: TEST_API_KEY }),
+    })
+  );
+  assert.equal(lockedRes.status, 429, "11th attempt after 10 failures must be rate-limited (429)");
 
   // Cleanup test dir
   await fs.rm(path.resolve(process.cwd(), TEST_DATA_DIR), { recursive: true, force: true });

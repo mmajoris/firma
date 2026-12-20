@@ -558,7 +558,15 @@ export default function HomePage() {
                   <div>
                     <p className="mb-2 text-xs leading-relaxed text-slate-600">
                       Pass <code className="font-mono">webhook_url</code> per document (or set a
-                      default in <Link href="/admin" className="underline">/admin</Link>) to receive
+                      default in{" "}
+                      {demoMode ? (
+                        <code className="font-mono">/admin</code>
+                      ) : (
+                        <Link href="/admin" className="underline">
+                          /admin
+                        </Link>
+                      )}
+                      ) to receive
                       signed JSON POST callbacks (<code className="font-mono">signer.viewed</code>,{" "}
                       <code className="font-mono">signer.signed</code>,{" "}
                       <code className="font-mono">signer.declined</code>,{" "}

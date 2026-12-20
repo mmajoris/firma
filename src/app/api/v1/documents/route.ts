@@ -7,6 +7,15 @@ import { ZodError } from "zod";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const VALID_STATUSES = new Set<DocumentStatus>([
+  "pending",
+  "in_progress",
+  "completed",
+  "declined",
+  "voided",
+  "expired",
+]);
+
 export async function GET(request: Request) {
   const auth = verifyApiKey(request);
   if (!auth.ok) {
@@ -15,9 +24,25 @@ export async function GET(request: Request) {
 
   try {
     const url = new URL(request.url);
-    const status = (url.searchParams.get("status") || undefined) as DocumentStatus | undefined;
-    const limit = url.searchParams.get("limit") ? Number(url.searchParams.get("limit")) : 50;
-    const offset = url.searchParams.get("offset") ? Number(url.searchParams.get("offset")) : 0;
+    const rawStatus = url.searchParams.get("status");
+    let status: DocumentStatus | undefined;
+    if (rawStatus) {
+      if (!VALID_STATUSES.has(rawStatus as DocumentStatus)) {
+        return Response.json(
+          { error: `Invalid status "${rawStatus}". Must be one of: ${Array.from(VALID_STATUSES).join(", ")}` },
+          { status: 400 }
+        );
+      }
+      status = rawStatus as DocumentStatus;
+    }
+
+    const rawLimit = url.searchParams.get("limit");
+    const parsedLimit = rawLimit ? Number.parseInt(rawLimit, 10) : 50;
+    const limit = Number.isFinite(parsedLimit) ? Math.min(Math.max(parsedLimit, 1), 100) : 50;
+
+    const rawOffset = url.searchParams.get("offset");
+    const parsedOffset = rawOffset ? Number.parseInt(rawOffset, 10) : 0;
+    const offset = Number.isFinite(parsedOffset) ? Math.max(parsedOffset, 0) : 0;
 
     const result = await listDocumentSummaries(
       { status, limit, offset },

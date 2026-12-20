@@ -32,6 +32,10 @@ export async function POST(
       return Response.json(result);
     }
 
+    if (getConfig().isStatelessDemo) {
+      return Response.json({ error: "Signing link not found." }, { status: 404 });
+    }
+
     const result = await submitSignature(token, body, {
       ip,
       userAgent,

@@ -104,4 +104,8 @@ export interface FirmaDatabase {
   updateSettings(
     patch: Partial<Pick<FirmaSettingsRecord, "org_name" | "owner_email" | "webhook_url">>
   ): Promise<FirmaSettingsRecord>;
+
+  saveBlob?(key: string, data: Buffer, contentType: string): Promise<void>;
+
+  readBlob?(key: string): Promise<Buffer | null>;
 }

@@ -95,6 +95,7 @@ interface SettingsPayload {
     email_configured: boolean;
     database: string;
     storage: string;
+    ephemeral_storage_warning?: boolean;
     base_url: string;
   };
 }
@@ -523,6 +524,22 @@ export function AdminConsole() {
       )}
 
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:py-8">
+        {settings?.env_defaults.ephemeral_storage_warning && (
+          <div className="mb-6 flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3.5 text-xs text-amber-950">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+            <div>
+              <strong className="font-semibold">
+                Warning: Local Disk Storage Active in Production
+              </strong>
+              <p className="mt-0.5 text-amber-900">
+                <code>DATABASE_URL</code> is not set, so signed contracts and audit trails are being
+                saved to local disk (<code>.firma-data/</code>). Attach PostgreSQL (or mount a
+                persistent volume) so executed agreements are never lost on restart.
+              </p>
+            </div>
+          </div>
+        )}
+
         {tab === "documents" ? (
           <div className="space-y-6">
             {/* Summary KPIs */}
@@ -548,7 +565,7 @@ export function AdminConsole() {
             {/* Filter & Search Bar */}
             <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
               <div className="flex flex-wrap items-center gap-1.5">
-                {["all", "pending", "in_progress", "completed", "declined", "voided"].map((st) => (
+                {["all", "pending", "in_progress", "completed", "declined", "voided", "expired"].map((st) => (
                   <button
                     key={st}
                     type="button"
@@ -899,14 +916,26 @@ export function AdminConsole() {
                 <dl className="mt-4 space-y-3 text-xs">
                   <div className="flex items-center justify-between">
                     <dt className="text-slate-500">Database</dt>
-                    <dd className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-medium text-emerald-700">
+                    <dd
+                      className={`rounded-full px-2.5 py-0.5 font-medium ${
+                        settings?.env_defaults.database === "local"
+                          ? "bg-amber-50 text-amber-700"
+                          : "bg-emerald-50 text-emerald-700"
+                      }`}
+                    >
                       {settings?.env_defaults.database || "postgres"}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between">
                     <dt className="text-slate-500">PDF Storage</dt>
-                    <dd className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-medium text-emerald-700">
-                      {settings?.env_defaults.storage || "vercel-blob"}
+                    <dd
+                      className={`rounded-full px-2.5 py-0.5 font-medium ${
+                        settings?.env_defaults.storage === "local"
+                          ? "bg-amber-50 text-amber-700"
+                          : "bg-emerald-50 text-emerald-700"
+                      }`}
+                    >
+                      {settings?.env_defaults.storage || "postgres"}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between">

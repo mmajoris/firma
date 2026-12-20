@@ -13,6 +13,7 @@ Firma is an agent-first, ESIGN Act & UETA compliant electronic signature service
 - **REST API Base**: `https://firma.example.com/api/v1`
 - **Health Check (public)**: `GET https://firma.example.com/api/health`
 - **Public Verification Portal**: `https://firma.example.com/verify` (`GET /api/verify?id=<doc_id>` or `?sha256=<hash>`)
+- **Hosted Public MCP Sandbox** (no deploy needed, 1-hour TTL, no emails sent): `https://firma-open.com/mcp` with `Authorization: Bearer firma_demo_sandbox`
 
 All `/mcp` and `/api/v1/*` calls require:
 

@@ -1,8 +1,11 @@
 import type { PDFFont } from "pdf-lib";
 
 const CHAR_REPLACEMENTS: Record<string, string> = {
+  "\r": "",
   "\u00a0": " ",
+  "\u00ad": "",
   "\u200b": "",
+  "\ufeff": "",
   "\u2010": "-",
   "\u2011": "-",
   "\u2012": "-",
@@ -98,6 +101,30 @@ export function wrapText(
   }
 
   return lines;
+}
+
+/**
+ * Truncates text cleanly with "..." so it never overflows a PDF box width.
+ */
+export function truncateToWidth(
+  text: string,
+  font: PDFFont,
+  fontSize: number,
+  maxWidth: number
+): string {
+  const safe = sanitizeWinAnsi(text).replace(/\n+/g, " ").trim();
+  if (!safe) return "";
+  if (font.widthOfTextAtSize(safe, fontSize) <= maxWidth) return safe;
+  const ellipsis = "...";
+  const ellipsisW = font.widthOfTextAtSize(ellipsis, fontSize);
+  let out = "";
+  for (const ch of safe) {
+    if (font.widthOfTextAtSize(out + ch, fontSize) + ellipsisW > maxWidth) {
+      break;
+    }
+    out += ch;
+  }
+  return out.trimEnd() + ellipsis;
 }
 
 export function stripHtmlToMarkdown(html: string): string {

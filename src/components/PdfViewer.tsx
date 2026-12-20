@@ -46,6 +46,7 @@ export function PdfViewer({
   // Load PDF document via pdfjs-dist
   useEffect(() => {
     let cancelled = false;
+    let activeTask: { destroy: () => Promise<void> } | null = null;
     setLoading(true);
     setError(null);
 
@@ -58,8 +59,12 @@ export function PdfViewer({
           url: pdfUrl,
           withCredentials: false,
         });
+        activeTask = loadingTask;
         const pdf = await loadingTask.promise;
-        if (cancelled) return;
+        if (cancelled) {
+          void loadingTask.destroy().catch(() => {});
+          return;
+        }
 
         pdfDocRef.current = pdf;
         const pageList: RenderedPage[] = [];
@@ -68,7 +73,10 @@ export function PdfViewer({
           const vp = p.getViewport({ scale: 1 });
           pageList.push({ pageNumber: i, width: vp.width, height: vp.height });
         }
-        if (cancelled) return;
+        if (cancelled) {
+          void loadingTask.destroy().catch(() => {});
+          return;
+        }
         setPages(pageList);
         onPagesLoadedRef.current?.(pdf.numPages);
         setLoading(false);
@@ -82,6 +90,10 @@ export function PdfViewer({
     load();
     return () => {
       cancelled = true;
+      pdfDocRef.current = null;
+      if (activeTask) {
+        void activeTask.destroy().catch(() => {});
+      }
     };
   }, [pdfUrl]);
 

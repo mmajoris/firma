@@ -51,21 +51,36 @@ export async function GET(
     }
   }
 
-  const session = await getSignerSession(
-    token,
-    { ip, userAgent, origin: requestOrigin(request) },
-    recordView
-  );
-
-  if (!session) {
-    return Response.json({ error: "Signing link not found or invalid." }, { status: 404 });
+  if (getConfig().isStatelessDemo) {
+    return Response.json(
+      { error: "Signing link not found or expired." },
+      { status: 404 }
+    );
   }
 
-  return Response.json({
-    ...session,
-    esign_disclosure: {
-      version: ESIGN_CONSENT_VERSION,
-      text: ESIGN_DISCLOSURE_TEXT,
-    },
-  });
+  try {
+    const session = await getSignerSession(
+      token,
+      { ip, userAgent, origin: requestOrigin(request) },
+      recordView
+    );
+
+    if (!session) {
+      return Response.json({ error: "Signing link not found or invalid." }, { status: 404 });
+    }
+
+    return Response.json({
+      ...session,
+      esign_disclosure: {
+        version: ESIGN_CONSENT_VERSION,
+        text: ESIGN_DISCLOSURE_TEXT,
+      },
+    });
+  } catch (err) {
+    console.error("[firma] /api/sign/[token] error:", err);
+    return Response.json(
+      { error: "Unable to load signing session." },
+      { status: 500 }
+    );
+  }
 }

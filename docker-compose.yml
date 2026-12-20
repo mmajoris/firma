@@ -1,0 +1,38 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-firma}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-firma_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-firma}
+    volumes:
+      - firma_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-firma} -d ${POSTGRES_DB:-firma}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  firma:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${FIRMA_PORT:-3000}:3000"
+    environment:
+      FIRMA_API_KEY: ${FIRMA_API_KEY:?Set FIRMA_API_KEY (e.g. openssl rand -hex 32)}
+      FIRMA_BASE_URL: ${FIRMA_BASE_URL:-http://localhost:3000}
+      FIRMA_ORG_NAME: ${FIRMA_ORG_NAME:-Firma}
+      FIRMA_OWNER_EMAIL: ${FIRMA_OWNER_EMAIL:-}
+      DATABASE_URL: postgres://${POSTGRES_USER:-firma}:${POSTGRES_PASSWORD:-firma_change_me}@postgres:5432/${POSTGRES_DB:-firma}?sslmode=disable
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      FIRMA_FROM_EMAIL: ${FIRMA_FROM_EMAIL:-}
+      FIRMA_WEBHOOK_URL: ${FIRMA_WEBHOOK_URL:-}
+      FIRMA_WEBHOOK_SECRET: ${FIRMA_WEBHOOK_SECRET:-}
+      FIRMA_ALLOW_PRIVATE_URLS: ${FIRMA_ALLOW_PRIVATE_URLS:-false}
+
+volumes:
+  firma_pgdata:

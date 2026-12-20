@@ -92,6 +92,13 @@ CREATE TABLE IF NOT EXISTS firma_settings (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS firma_blobs (
+  key TEXT PRIMARY KEY,
+  content_type TEXT NOT NULL,
+  data BYTEA NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE INDEX IF NOT EXISTS idx_firma_signers_document_id ON firma_signers(document_id);
 CREATE INDEX IF NOT EXISTS idx_firma_signers_token ON firma_signers(token);
 CREATE INDEX IF NOT EXISTS idx_firma_fields_document_id ON firma_fields(document_id);

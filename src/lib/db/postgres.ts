@@ -100,6 +100,12 @@ const SCHEMA_STATEMENTS = [
     webhook_url TEXT,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
+  `CREATE TABLE IF NOT EXISTS firma_blobs (
+    key TEXT PRIMARY KEY,
+    content_type TEXT NOT NULL,
+    data BYTEA NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
   `CREATE INDEX IF NOT EXISTS idx_firma_signers_document_id ON firma_signers(document_id)`,
   `CREATE INDEX IF NOT EXISTS idx_firma_signers_token ON firma_signers(token)`,
   `CREATE INDEX IF NOT EXISTS idx_firma_fields_document_id ON firma_fields(document_id)`,
@@ -217,6 +223,64 @@ function mapEvent(row: Record<string, unknown>): AuditEventRecord {
   };
 }
 
+const ALLOWED_DOC_UPDATE_COLS = new Set([
+  "status",
+  "signed_pdf_key",
+  "signed_pdf_sha256",
+  "completed_at",
+  "voided_at",
+  "void_reason",
+  "updated_at",
+]);
+
+const ALLOWED_SIGNER_UPDATE_COLS = new Set([
+  "status",
+  "esign_consent_accepted_at",
+  "esign_consent_version",
+  "signature_type",
+  "signature_typed_text",
+  "signature_font",
+  "signature_image_key",
+  "signed_name",
+  "signed_title",
+  "signed_at",
+  "signed_ip",
+  "signed_user_agent",
+  "viewed_at",
+  "declined_at",
+  "decline_reason",
+]);
+
+function resolvePgSslOption(connectionString: string): { rejectUnauthorized: boolean } | undefined {
+  try {
+    const u = new URL(connectionString);
+    const sslMode = (u.searchParams.get("sslmode") || process.env.PGSSLMODE || "").toLowerCase();
+    if (sslMode === "disable") return undefined;
+    if (sslMode === "verify-full" || sslMode === "verify-ca") {
+      return { rejectUnauthorized: true };
+    }
+    if (sslMode === "require" || sslMode === "prefer" || sslMode === "no-verify") {
+      return { rejectUnauthorized: false };
+    }
+    const host = u.hostname.toLowerCase();
+    // Localhost, IPv4/IPv6 loopback, or single-label Docker service hostnames (e.g. "postgres", "db")
+    if (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "::1" ||
+      host.endsWith(".local") ||
+      !host.includes(".")
+    ) {
+      return undefined;
+    }
+  } catch {
+    if (connectionString.includes("localhost") || connectionString.includes("127.0.0.1")) {
+      return undefined;
+    }
+  }
+  return { rejectUnauthorized: false };
+}
+
 export class PostgresFirmaDatabase implements FirmaDatabase {
   private pool: Pool;
   private initialized: Promise<void> | null = null;
@@ -225,25 +289,33 @@ export class PostgresFirmaDatabase implements FirmaDatabase {
     this.pool = new Pool({
       connectionString,
       max: 5,
-      ssl:
-        connectionString.includes("localhost") || connectionString.includes("127.0.0.1")
-          ? undefined
-          : { rejectUnauthorized: false },
+      ssl: resolvePgSslOption(connectionString),
     });
   }
 
   private async ensureSchema(): Promise<void> {
     if (!this.initialized) {
       this.initialized = (async () => {
-        // Fast path: 1 check instead of 14 DDL statements per serverless cold start
+        // Fast path: 1 check instead of running DDL statements on every serverless cold start
         const check = await this.pool.query(
-          "SELECT to_regclass('public.firma_settings') AS settings_tbl, to_regclass('public.firma_audit_events') AS audit_tbl"
+          "SELECT to_regclass('public.firma_settings') AS settings_tbl, to_regclass('public.firma_audit_events') AS audit_tbl, to_regclass('public.firma_blobs') AS blobs_tbl"
         );
-        if (check.rows[0]?.settings_tbl && check.rows[0]?.audit_tbl) {
+        if (check.rows[0]?.settings_tbl && check.rows[0]?.audit_tbl && check.rows[0]?.blobs_tbl) {
           return;
         }
-        for (const stmt of SCHEMA_STATEMENTS) {
-          await this.pool.query(stmt);
+        const client = await this.pool.connect();
+        try {
+          await client.query("BEGIN");
+          await client.query("SELECT pg_advisory_xact_lock(7461923)");
+          for (const stmt of SCHEMA_STATEMENTS) {
+            await client.query(stmt);
+          }
+          await client.query("COMMIT");
+        } catch (err) {
+          await client.query("ROLLBACK").catch(() => {});
+          throw err;
+        } finally {
+          client.release();
         }
       })().catch((err) => {
         this.initialized = null;
@@ -557,7 +629,7 @@ export class PostgresFirmaDatabase implements FirmaDatabase {
   ): Promise<DocumentRecord | null> {
     await this.ensureSchema();
     const entries = Object.entries({ ...patch, updated_at: patch.updated_at ?? new Date().toISOString() }).filter(
-      ([, v]) => v !== undefined
+      ([k, v]) => v !== undefined && ALLOWED_DOC_UPDATE_COLS.has(k)
     );
     if (entries.length === 0) return null;
     const sets = entries.map(([k], idx) => `${k} = $${idx + 2}`);
@@ -593,7 +665,9 @@ export class PostgresFirmaDatabase implements FirmaDatabase {
     >
   ): Promise<SignerRecord | null> {
     await this.ensureSchema();
-    const entries = Object.entries(patch).filter(([, v]) => v !== undefined);
+    const entries = Object.entries(patch).filter(
+      ([k, v]) => v !== undefined && ALLOWED_SIGNER_UPDATE_COLS.has(k)
+    );
     if (entries.length === 0) return null;
     const sets = entries.map(([k], idx) => `${k} = $${idx + 2}`);
     const values = [signerId, ...entries.map(([, v]) => v)];
@@ -723,5 +797,26 @@ export class PostgresFirmaDatabase implements FirmaDatabase {
       [next.org_name, next.owner_email, next.webhook_url, now]
     );
     return { ...next, updated_at: now };
+  }
+
+  async saveBlob(key: string, data: Buffer, contentType: string): Promise<void> {
+    await this.ensureSchema();
+    await this.pool.query(
+      `INSERT INTO firma_blobs (key, content_type, data)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (key) DO UPDATE SET
+         content_type = EXCLUDED.content_type,
+         data = EXCLUDED.data`,
+      [key, contentType, data]
+    );
+  }
+
+  async readBlob(key: string): Promise<Buffer | null> {
+    await this.ensureSchema();
+    const res = await this.pool.query("SELECT data FROM firma_blobs WHERE key = $1", [key]);
+    if (res.rows.length === 0 || !res.rows[0]?.data) return null;
+    return Buffer.isBuffer(res.rows[0].data)
+      ? res.rows[0].data
+      : Buffer.from(res.rows[0].data);
   }
 }

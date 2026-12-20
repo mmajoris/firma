@@ -99,9 +99,7 @@ export class LocalFirmaDatabase implements FirmaDatabase {
     const fields = Object.values(store.fields)
       .filter((f) => f.document_id === documentId)
       .sort((a, b) => a.page - b.page || a.y - b.y || a.x - b.x);
-    const audit_events = store.audit_events
-      .filter((e) => e.document_id === documentId)
-      .sort((a, b) => a.created_at.localeCompare(b.created_at));
+    const audit_events = store.audit_events.filter((e) => e.document_id === documentId);
     return { document: doc, signers, fields, audit_events };
   }
 
@@ -261,9 +259,7 @@ export class LocalFirmaDatabase implements FirmaDatabase {
 
   async getAuditEvents(documentId: string): Promise<AuditEventRecord[]> {
     const store = await this.readStore();
-    return store.audit_events
-      .filter((e) => e.document_id === documentId)
-      .sort((a, b) => a.created_at.localeCompare(b.created_at));
+    return store.audit_events.filter((e) => e.document_id === documentId);
   }
 
   async getSettings(): Promise<FirmaSettingsRecord> {

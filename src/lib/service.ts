@@ -2,6 +2,7 @@ import { z } from "zod";
 import { getConfig, signingUrlForToken, verifyUrlForDocument } from "./config";
 import { generateId, generateSigningToken, sha256Hex } from "./crypto";
 import { getDb } from "./db";
+import { assertSafeOutboundUrl, fetchSafePdf } from "./net";
 import {
   dispatchWebhook,
   sendCompletedDocumentEmail,
@@ -42,16 +43,16 @@ export const createFieldInputSchema = z.object({
 
 export const createDocumentInputSchema = z
   .object({
-    title: z.string().min(1).max(240),
+    title: z.string().trim().min(1).max(240),
     description: z.string().max(2000).optional(),
     pdf_base64: z.string().min(20).optional(),
     pdf_url: z.string().url().optional(),
-    markdown: z.string().min(1).optional(),
-    html: z.string().min(1).optional(),
+    markdown: z.string().trim().min(1).optional(),
+    html: z.string().trim().min(1).optional(),
     signers: z.array(createSignerInputSchema).min(1).max(25),
     fields: z.array(createFieldInputSchema).optional(),
     sequential_signing: z.boolean().optional(),
-    sender_name: z.string().min(1).max(200).optional(),
+    sender_name: z.string().trim().min(1).max(200).optional(),
     sender_email: z.string().email().optional(),
     webhook_url: z.string().url().optional(),
     expires_in_days: z.number().min(1).max(365).optional(),
@@ -160,7 +161,8 @@ export async function getEffectiveSettings() {
       from_email: cfg.fromEmail,
       email_configured: Boolean(cfg.resendApiKey),
       database: cfg.databaseUrl ? "postgres" : "local",
-      storage: cfg.blobToken ? "vercel-blob" : "local",
+      storage: cfg.storageDriver,
+      ephemeral_storage_warning: cfg.ephemeralStorageWarning,
       base_url: cfg.baseUrl,
     },
   };
@@ -177,10 +179,14 @@ export async function updateEffectiveSettings(
     const trimmed = val.trim();
     return trimmed ? trimmed : null;
   };
+  const normalizedWebhook = normalize(input.webhook_url);
+  if (normalizedWebhook) {
+    await assertSafeOutboundUrl(normalizedWebhook);
+  }
   await db.updateSettings({
     org_name: normalize(input.org_name),
     owner_email: normalize(input.owner_email)?.toLowerCase() ?? (input.owner_email === undefined ? undefined : null),
-    webhook_url: normalize(input.webhook_url),
+    webhook_url: normalizedWebhook,
   });
   return getEffectiveSettings();
 }
@@ -190,6 +196,9 @@ export async function createDocument(
   ctx: RequestContext = {}
 ) {
   const input = createDocumentInputSchema.parse(rawInput);
+  if (input.webhook_url) {
+    await assertSafeOutboundUrl(input.webhook_url);
+  }
   const cfg = getConfig();
   const db = getDb();
   const settings = await getEffectiveSettings();
@@ -199,6 +208,7 @@ export async function createDocument(
   const senderName = input.sender_name || settings.org_name;
 
   // 1. Produce or load PDF bytes
+  const MAX_PDF_BYTES = 15 * 1024 * 1024;
   let pdfBytes: Uint8Array;
   let pageCount: number;
   let sourceType: DocumentRecord["source_type"];
@@ -207,15 +217,14 @@ export async function createDocument(
     sourceType = "pdf";
     const cleaned = input.pdf_base64.replace(/^data:application\/pdf;base64,/, "").trim();
     pdfBytes = Buffer.from(cleaned, "base64");
+    if (pdfBytes.byteLength === 0 || pdfBytes.byteLength > MAX_PDF_BYTES) {
+      throw new Error("PDF base64 payload is empty or exceeds the 15 MB limit.");
+    }
     const info = await inspectPdf(pdfBytes);
     pageCount = info.pageCount;
   } else if (input.pdf_url) {
     sourceType = "pdf";
-    const res = await fetch(input.pdf_url);
-    if (!res.ok) {
-      throw new Error(`Failed to fetch pdf_url (${res.status}): ${input.pdf_url}`);
-    }
-    pdfBytes = new Uint8Array(await res.arrayBuffer());
+    pdfBytes = await fetchSafePdf(input.pdf_url, { maxBytes: MAX_PDF_BYTES, timeoutMs: 12_000 });
     const info = await inspectPdf(pdfBytes);
     pageCount = info.pageCount;
   } else if (input.markdown) {
@@ -507,8 +516,20 @@ export async function sendSignerReminder(
   const db = getDb();
   const details = await db.getDocumentWithDetails(documentId);
   if (!details) throw new Error(`Document not found: ${documentId}`);
-  if (details.document.status === "completed" || details.document.status === "voided") {
+  if (
+    details.document.status === "completed" ||
+    details.document.status === "voided" ||
+    details.document.status === "declined" ||
+    details.document.status === "expired"
+  ) {
     throw new Error(`Document is already ${details.document.status}.`);
+  }
+  if (
+    details.document.expires_at &&
+    new Date(details.document.expires_at).getTime() < Date.now()
+  ) {
+    await db.updateDocument(documentId, { status: "expired" });
+    throw new Error("Document has expired.");
   }
 
   const target = details.signers.find(
@@ -698,11 +719,20 @@ export const submitSignatureSchema = z.object({
 
 export type SubmitSignatureInput = z.infer<typeof submitSignatureSchema>;
 
+const MAX_SIGNATURE_PNG_BYTES = 512 * 1024;
+
 function decodePngDataUrl(dataUrlOrBase64: string): Buffer {
   const cleaned = dataUrlOrBase64.replace(/^data:image\/png;base64,/, "").trim();
   const buf = Buffer.from(cleaned, "base64");
-  if (buf.length < 24 || buf[0] !== 0x89 || buf[1] !== 0x50 || buf[2] !== 0x4e || buf[3] !== 0x47) {
-    throw new Error("Invalid PNG signature image.");
+  if (
+    buf.length < 24 ||
+    buf.length > MAX_SIGNATURE_PNG_BYTES ||
+    buf[0] !== 0x89 ||
+    buf[1] !== 0x50 ||
+    buf[2] !== 0x4e ||
+    buf[3] !== 0x47
+  ) {
+    throw new Error("Invalid or oversized PNG signature image (max 512 KB).");
   }
   return buf;
 }
@@ -719,6 +749,7 @@ export async function submitSignature(
 
   const { signer, document, fields } = found;
 
+  if (document.status === "completed") throw new Error("This document has already been completed.");
   if (document.status === "voided") throw new Error("This document has been voided.");
   if (document.status === "declined") throw new Error("This document has been declined.");
   if (document.status === "expired") throw new Error("This signing link has expired.");
@@ -947,7 +978,10 @@ export async function submitSignature(
     if (
       (f.type === "signature" || f.type === "initials") &&
       f.value &&
-      (f.value.startsWith("local://") || f.value.startsWith("http://") || f.value.startsWith("https://"))
+      (f.value.startsWith("local://") ||
+        f.value.startsWith("pg://") ||
+        f.value.startsWith("http://") ||
+        f.value.startsWith("https://"))
     ) {
       try {
         fieldImagesByFieldId[f.id] = await readBlob(f.value);
@@ -1042,6 +1076,12 @@ export async function declineSignature(
   const { signer, document } = found;
   if (document.status === "completed") throw new Error("Document is already completed.");
   if (document.status === "voided") throw new Error("Document is already voided.");
+  if (document.status === "declined") throw new Error("Document has already been declined.");
+  if (document.status === "expired") throw new Error("This signing link has expired.");
+  if (document.expires_at && new Date(document.expires_at).getTime() < Date.now()) {
+    await db.updateDocument(document.id, { status: "expired" });
+    throw new Error("This signing link has expired.");
+  }
   if (signer.status === "signed") throw new Error("You have already signed this document.");
 
   const now = new Date().toISOString();

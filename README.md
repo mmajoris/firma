@@ -5,7 +5,7 @@
 [![Live Demo](https://img.shields.io/badge/Live_Demo-firma--open.com-0f172a?style=flat-square)](https://firma-open.com/demo)
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981?style=flat-square)](./LICENSE)
 [![MCP Streamable HTTP](https://img.shields.io/badge/MCP-Streamable_HTTP-2563eb?style=flat-square)](#connecting-your-ai-agents-mcp)
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fmmajoris%2Ffirma&env=FIRMA_API_KEY,FIRMA_BASE_URL&envDescription=Generate%20FIRMA_API_KEY%20with%20openssl%20rand%20-hex%2032%20and%20set%20FIRMA_BASE_URL%20to%20your%20deployment%20URL.)
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fmmajoris%2Ffirma&env=FIRMA_API_KEY,FIRMA_BASE_URL&envDescription=Generate%20FIRMA_API_KEY%20with%20openssl%20rand%20-hex%2032%20and%20set%20FIRMA_BASE_URL%20to%20your%20deployment%20URL.&stores=%5B%7B%22type%22%3A%22postgres%22%7D%5D)
 
 👉 **[Try the 10-second live signing demo at firma-open.com/demo](https://firma-open.com/demo)** — draw or type a signature, download the real flattened 3-page PDF + Certificate of Completion, and verify its SHA-256 hash on [/verify](https://firma-open.com/verify). Zero signup, zero server storage.
 
@@ -37,19 +37,36 @@ Most e-signature tools are built around clunky web dashboards and per-envelope S
 - **Cryptographic Hash-Chained Audit Trail**: Every audit event hashes its payload with the previous event's hash (`prev_hash` → `event_hash`).
 - **Zero-Upload Public Verification (`/verify`)**: Any party can drop a signed PDF into `/verify` — hashed locally in the browser via Web Crypto SHA-256 — to prove it has not been altered by even a single byte.
 
+> **Scope & tradeoffs:** Firma implements U.S. ESIGN / UETA electronic signatures (consent, attribution, flattened PDF, hash-chained audit trail, and SHA-256 tamper verification). It does **not** embed an X.509 / PAdES PKI certificate, so Adobe Acrobat will not show a green PKI banner and it is not EU Qualified eIDAS.
+
+---
+
+## Self-Hosting with Docker Compose (60 Seconds)
+
+Run Firma + PostgreSQL on any VPS or homelab with zero third-party cloud storage required — PDFs and signatures are stored privately inside PostgreSQL (`firma_blobs`):
+
+```bash
+git clone https://github.com/mmajoris/firma.git
+cd firma
+export FIRMA_API_KEY=$(openssl rand -hex 32)
+export FIRMA_BASE_URL=https://firma.example.com
+docker compose up -d --build
+```
+
+Tables are auto-created on first request, and `/api/health` reports database & storage status.
+
 ---
 
 ## Self-Hosting on Vercel (2 Minutes)
 
 ### 1. Deploy & Domain
-Click **Deploy with Vercel** above (or clone and run `vercel --prod`), then add your domain (e.g. `firma.example.com`) in **Vercel Project → Settings → Domains**:
+Click **Deploy with Vercel** above (prompts for `FIRMA_API_KEY`, `FIRMA_BASE_URL`, and attaches a PostgreSQL store), then add your domain (e.g. `firma.example.com`) in **Vercel Project → Settings → Domains**:
 - **Subdomain CNAME**: `firma` → `cname.vercel-dns.com`
 - **Apex A record**: `@` → `76.76.21.21`
 
-### 2. Storage (Vercel Marketplace / Storage Tab)
-Attach two Vercel-native stores to the project (Vercel automatically injects their env vars):
-1. **PostgreSQL** (e.g., Neon / Prisma Postgres → injects `POSTGRES_URL` / `DATABASE_URL`; tables are auto-created on first request, or run `src/lib/db/schema.sql`).
-2. **Vercel Blob** (Storage → Blob → injects `BLOB_READ_WRITE_TOKEN`).
+### 2. Storage (PostgreSQL Required, Vercel Blob Optional)
+1. **PostgreSQL** (required — Neon / Vercel Postgres injects `POSTGRES_URL` / `DATABASE_URL`; tables are auto-created on first request, or run `src/lib/db/schema.sql`). When `BLOB_READ_WRITE_TOKEN` is omitted, Firma automatically stores original PDFs, signed PDFs, and signature images **privately inside PostgreSQL** (`firma_blobs`).
+2. **Vercel Blob** (optional — if you attach a Blob store for very large/high-volume PDFs, prefer a **private** Blob store; Firma automatically uses `access: "private"` when supported).
 
 ### 3. Environment Variables
 Set these in **Vercel Project → Settings → Environment Variables**:
@@ -63,6 +80,8 @@ Set these in **Vercel Project → Settings → Environment Variables**:
 | `FIRMA_FROM_EMAIL` | Optional | `Firma <sign@firma.example.com>` |
 | `FIRMA_WEBHOOK_URL` | Optional | `https://your-agent-webhook.example.com/firma` |
 | `FIRMA_WEBHOOK_SECRET` | Optional | HMAC-SHA256 signing secret (`X-Firma-Signature`) |
+| `FIRMA_BLOB_ACCESS` | Optional | `private` (default auto) or `public` if using a legacy public Vercel Blob store |
+| `FIRMA_ALLOW_PRIVATE_URLS` | Optional | `true` to allow private/localhost `pdf_url` or `webhook_url` on isolated internal networks (blocked by default for SSRF protection) |
 | `FIRMA_DEMO_MODE` | Optional | `true` to enable the `/demo` signing sandbox and the 1-hour public MCP sandbox (`Bearer firma_demo_sandbox`) |
 | `FIRMA_SANDBOX_API_KEY` | Optional | Custom public sandbox key when `FIRMA_DEMO_MODE=true` (defaults to `firma_demo_sandbox`) |
 

@@ -1,5 +1,6 @@
 import { getConfig } from "./config";
 import { hmacSha256Hex } from "./crypto";
+import { assertSafeOutboundUrl } from "./net";
 
 export async function dispatchWebhook(params: {
   url: string | null | undefined;
@@ -9,6 +10,17 @@ export async function dispatchWebhook(params: {
   const cfg = getConfig();
   const targetUrl = params.url || cfg.webhookUrl;
   if (!targetUrl) return;
+
+  let safeUrl: URL;
+  try {
+    safeUrl = await assertSafeOutboundUrl(targetUrl);
+  } catch (err) {
+    console.warn(
+      `[firma] Blocked unsafe webhook URL (${params.event} -> ${targetUrl}):`,
+      err instanceof Error ? err.message : err
+    );
+    return;
+  }
 
   const timestamp = new Date().toISOString();
   const body = JSON.stringify({
@@ -31,8 +43,9 @@ export async function dispatchWebhook(params: {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 6000);
-    await fetch(targetUrl, {
+    await fetch(safeUrl.toString(), {
       method: "POST",
+      redirect: "error",
       headers,
       body,
       signal: controller.signal,
@@ -107,6 +120,7 @@ export async function sendSigningInviteEmail(params: {
   const safeSender = escapeHtml(params.senderName);
   const safeSigner = escapeHtml(params.signerName);
   const safeDesc = params.description ? escapeHtml(params.description) : "";
+  const safeSigningUrl = escapeHtml(params.signingUrl);
 
   const html = `
 <!doctype html>
@@ -124,13 +138,13 @@ export async function sendSigningInviteEmail(params: {
         </p>
         ${safeDesc ? `<div style="background:#f8fafc;border-left:3px solid #1e3a5f;padding:12px 14px;margin:0 0 20px;font-size:14px;color:#334155;">${safeDesc}</div>` : ""}
         <div style="margin:26px 0;">
-          <a href="${params.signingUrl}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:13px 26px;border-radius:8px;">
+          <a href="${safeSigningUrl}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:13px 26px;border-radius:8px;">
             Review &amp; Sign Document
           </a>
         </div>
         <p style="margin:0 0 8px;font-size:12px;color:#64748b;">
           Or copy and paste this secure link into your browser:<br />
-          <a href="${params.signingUrl}" style="color:#1e3a5f;word-break:break-all;">${params.signingUrl}</a>
+          <a href="${safeSigningUrl}" style="color:#1e3a5f;word-break:break-all;">${safeSigningUrl}</a>
         </p>
         ${params.expiresAt ? `<p style="margin:12px 0 0;font-size:12px;color:#64748b;">This link expires on ${new Date(params.expiresAt).toUTCString()}.</p>` : ""}
       </div>
@@ -170,6 +184,7 @@ export async function sendCompletedDocumentEmail(params: {
       .slice(0, 48) || params.documentId;
 
   const safeTitle = escapeHtml(params.documentTitle);
+  const safeVerifyUrl = escapeHtml(params.verifyUrl);
   const html = `
 <!doctype html>
 <html>
@@ -190,7 +205,7 @@ export async function sendCompletedDocumentEmail(params: {
           <div style="font-family:monospace;font-size:11px;word-break:break-all;">${escapeHtml(params.signedPdfSha256)}</div>
         </div>
         <p style="margin:16px 0 0;font-size:13px;color:#334155;">
-          Verify authenticity anytime at <a href="${params.verifyUrl}" style="color:#065f46;">${params.verifyUrl}</a>.
+          Verify authenticity anytime at <a href="${safeVerifyUrl}" style="color:#065f46;">${safeVerifyUrl}</a>.
         </p>
       </div>
     </div>
